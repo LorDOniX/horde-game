@@ -21,7 +21,7 @@ function roadTexture(theme: Theme): THREE.CanvasTexture {
   ctx.fillRect(0, 0, 512, 512);
   const rng = new Rng(5);
   for (let i = 0; i < 260; i++) {
-    ctx.fillStyle = rng.chance(0.5) ? 'rgba(255,255,255,0.045)' : 'rgba(30,20,60,0.05)';
+    ctx.fillStyle = rng.chance(0.5) ? 'rgba(255,255,255,0.028)' : 'rgba(30,20,60,0.032)';
     const s = rng.range(4, 26);
     ctx.fillRect(rng.range(0, 512), rng.range(0, 512), s, s * rng.range(0.4, 1));
   }

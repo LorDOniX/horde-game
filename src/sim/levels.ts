@@ -214,7 +214,7 @@ export function createLevel(level: number): LevelConfig {
       type: 'boss',
       at: duration + 3,
       enemy: boss,
-      hp: Math.round(power() * (boss === 'boss' ? 26 : 15) * (diff * 0.8 + 0.12)),
+      hp: Math.round(power() * (boss === 'boss' ? 21 : 13) * (diff * 0.8 + 0.12)),
       name: boss === 'boss' ? BOSS_NAMES[env] : ENEMIES.miniboss.name,
       minionHpScale: Math.max(1, (power() * 1.6 * diff) / (10 * ENEMIES.runner.hp)),
     });

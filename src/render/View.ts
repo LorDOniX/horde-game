@@ -16,7 +16,7 @@ const BULLET_LOOK: Record<WeaponId, { color: number; width: number; length: numb
   rifle: { color: 0xffc04a, width: 0.075, length: 0.95 },
   shotgun: { color: 0xff9d3c, width: 0.085, length: 0.4 },
   minigun: { color: 0xffd23c, width: 0.07, length: 1.1 },
-  rocket: { color: 0xffffff, width: 0.15, length: 0.6 },
+  rocket: { color: 0xffffff, width: 0.19, length: 0.9 },
   laser: { color: 0x5ff2ff, width: 0.085, length: 2.6 },
 };
 
@@ -214,7 +214,7 @@ export class View {
       const d = (lo + hi) / 2;
       this.frameAt(d, pitch);
       const side = this.v.set(ROAD_HALF + 0.1, 0, 1).project(this.camera).x;
-      const near = this.v.set(0, 0, 5.6).project(this.camera).y;
+      const near = this.v.set(0, 0, 6.3).project(this.camera).y;
       if (side > 0.98 || near < -1 || (aspect > 1 && d < 27)) lo = d;
       else hi = d;
     }
@@ -514,7 +514,7 @@ export class View {
       this.q.setFromAxisAngle(this.up, Math.atan2(-b.vx, -b.vz));
       this.m.compose(this.v.set(b.x, 0.62, b.z), this.q, this.s.set(l.width, l.width, l.length));
       this.bullets.setMatrixAt(i, this.m);
-      if (b.weapon === 'rocket' && Math.random() < 0.35) {
+      if (b.weapon === 'rocket' && Math.random() < 0.6) {
         this.particles.spawn({ x: b.x, y: 0.62, z: b.z + 0.3, color: Math.random() < 0.5 ? 0xffb35c : 0xd9d5e6, size: 0.3, life: 0.28, grow: 0.8 });
       }
     }

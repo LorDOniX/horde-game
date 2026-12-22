@@ -11,7 +11,7 @@ export const MAX_SOLDIERS = 100;
 export const MAX_ENEMIES = 520;
 export const MAX_BULLETS = 2000;
 export const SOLDIER_SPACING = 0.56;
-export const MAX_COLUMNS = 9;
+export const MAX_COLUMNS = 10;
 
 export type WeaponId = 'pistol' | 'smg' | 'rifle' | 'shotgun' | 'minigun' | 'rocket' | 'laser';
 

@@ -119,8 +119,8 @@ const GRID_X = Math.ceil((ROAD_HALF * 2 + 4) / CELL);
 const GRID_Z = Math.ceil((DESPAWN_Z - SPAWN_Z + 26) / CELL);
 const GRID_MIN_X = -ROAD_HALF - 2;
 const GRID_MIN_Z = SPAWN_Z - 24;
-/** Nad tuto kadenci se střely slučují do silnějších, aby jich nelétaly tisíce. */
-const MAX_SHOTS_PER_SECOND = 420;
+/** Nad tuto kadenci celé čety se střely slučují do silnějších, aby byl na obrazovce přehled. */
+const MAX_SHOTS_PER_SECOND: Record<WeaponId, number> = { pistol: 300, smg: 340, rifle: 300, shotgun: 420, minigun: 380, rocket: 42, laser: 150 };
 
 export class Simulation {
   readonly level: LevelConfig;
@@ -457,7 +457,7 @@ export class Simulation {
   private fire(dt: number): void {
     const w = WEAPONS[this.weapon];
     const wanted = this.soldiers * w.rate * this.rateMultiplier;
-    const limit = MAX_SHOTS_PER_SECOND / (w.pellets * this.multishot);
+    const limit = MAX_SHOTS_PER_SECOND[w.id] / (w.pellets * this.multishot);
     const rate = Math.min(wanted, limit);
     const damage = w.damage * this.damageMultiplier * (wanted / rate);
     this.fireAcc = Math.min(this.fireAcc + rate * dt, 40);
