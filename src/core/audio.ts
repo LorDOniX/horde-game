@@ -2,9 +2,27 @@ import type { WeaponId } from '../sim/config';
 import type { SimEvent } from '../sim/Simulation';
 
 /** Skupiny vzorků z balíků Impact Sounds a Sci-fi Sounds (Kenney, CC0). */
-const SAMPLES = {} as Record<string, string[]>;
+const set = (name: string, count: number) => Array.from({ length: count }, (_, i) => `${name}-${i}`);
 
-export type SoundName = keyof typeof SAMPLES;
+const SAMPLES: Record<string, string[]> = {
+  'shot-pistol': set('laser-small', 4),
+  'shot-smg': set('laser-small', 4),
+  'shot-rifle': set('laser-retro', 4),
+  'shot-shotgun': set('punch-heavy', 3),
+  'shot-minigun': set('generic', 4),
+  'shot-rocket': set('thruster', 2),
+  'shot-laser': set('laser-large', 3),
+  hit: set('soft', 4),
+  hitMetal: set('metal', 3),
+  kill: [...set('punch', 4), ...set('slime', 2)],
+  explosion: set('explosion', 4),
+  lost: set('punch-heavy', 3),
+  step: set('glass', 3),
+  crate: [...set('plate', 3), ...set('wood', 3)],
+  slam: set('mining', 3),
+  boss: set('boom', 2),
+  power: set('force', 3),
+};
 
 export class GameAudio {
   private ctx: AudioContext | null = null;
@@ -40,7 +58,7 @@ export class GameAudio {
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     for (const [name, files] of Object.entries(SAMPLES)) {
-      void Promise.all(files.map(async (f) => ctx.decodeAudioData(await (await fetch(`${import.meta.env.BASE_URL}sounds/${f}.ogg`)).arrayBuffer())))
+      void Promise.all(files.map(async (f) => ctx.decodeAudioData(await (await fetch(`${import.meta.env.BASE_URL}sounds/${f}.mp3`)).arrayBuffer())))
         .then((b) => this.buffers.set(name, b))
         .catch(() => undefined);
     }
@@ -130,6 +148,7 @@ export class GameAudio {
       else if (e.t === 'crate') {
         this.play('crate', 0.7);
         this.chord([392, 523, 659, 784], 0.05, 0.2);
+        if (e.reward.type === 'power') this.play(e.reward.power === 'airstrike' ? 'boss' : 'power', 0.6);
       } else if (e.t === 'crush') this.play('crate', 0.8, 0.8);
       else if (e.t === 'slam') this.play('slam', 0.8, 0.8);
       else if (e.t === 'boss') this.play('boss', 0.9, 0.7);
