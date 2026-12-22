@@ -4,3 +4,8 @@ dist-preview
 *.log
 .DS_Store
 .vite
+
+# Stažené balíky od Kenneyho; do repozitáře patří jen vybrané modely v public/
+*.zip
+kenney*/
+.sync.bundle

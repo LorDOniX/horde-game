@@ -1,0 +1,11 @@
+{
+  "name": "Horde Assault",
+  "short_name": "Horde Assault",
+  "lang": "cs",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#16213d",
+  "theme_color": "#16213d",
+  "icons": [{ "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

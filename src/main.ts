@@ -1,0 +1,32 @@
+import './ui/style.css';
+import { Game } from './core/Game';
+import { loadSave } from './core/save';
+import { loadAssets } from './render/assets';
+import { View } from './render/View';
+
+const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
+const root = document.querySelector<HTMLElement>('#ui')!;
+
+const splash = document.createElement('div');
+splash.className = 'loading';
+splash.innerHTML = '<div class="logo">Horde<span>Assault</span></div><div class="bar"><i></i></div>';
+root.append(splash);
+
+async function boot(): Promise<void> {
+  const bar = splash.querySelector<HTMLElement>('i')!;
+  const [assets] = await Promise.all([
+    loadAssets((done) => (bar.style.width = `${Math.round(done * 100)}%`)),
+    document.fonts.load("40px 'Titan One'", 'Aěř0'),
+  ]);
+  const view = new View(canvas, assets);
+  await view.init('graveyard/pumpkin', 2.4);
+  const game = new Game(view, canvas, root, loadSave());
+  await game.start();
+  splash.remove();
+  if (import.meta.env.DEV) Object.assign(window, { game, view });
+}
+
+boot().catch((error: unknown) => {
+  console.error(error);
+  splash.innerHTML = '<p style="max-width:300px;text-align:center">Hru se nepodařilo načíst. Zkontroluj připojení a obnov stránku.</p>';
+});
