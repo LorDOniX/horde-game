@@ -1,4 +1,4 @@
-import { POWERS, SKILL_HINTS, UPGRADES, WEAPONS, upgradeCost, type GateKind, type PowerId, type UpgradeId } from '../sim/config';
+import { POWERS, SKILL_HINTS, UNITS, UNIT_ORDER, UPGRADES, WEAPONS, upgradeCost, type GateKind, type PowerId, type UnitId, type UpgradeId } from '../sim/config';
 import { ENVIRONMENT_NAMES, bossFor, environmentFor } from '../sim/levels';
 import type { SimEvent, Simulation } from '../sim/Simulation';
 import type { SaveData } from '../core/save';
@@ -57,6 +57,7 @@ export class Ui {
   private readonly danger = el('div', 'danger');
   private readonly hint = el('div', 'hint', 'Táhni prstem doleva a doprava.<br>Vlevo střílej hordu, vpravo sbírej bonusy.');
   private readonly powers = new Map<PowerId, HTMLElement>();
+  private readonly units = new Map<UnitId, HTMLElement>();
   private screen: HTMLElement | null = null;
   private shownCount = -1;
   private toastEl: HTMLElement | null = null;
@@ -81,7 +82,16 @@ export class Ui {
       this.powers.set(id, p);
       this.status.append(p);
     }
-    this.status.append(this.weapon);
+    const squad = el('div', 'squad');
+    squad.append(this.weapon);
+    for (const id of UNIT_ORDER) {
+      const chip = el('span', `chip unit ${id}`);
+      chip.setAttribute('aria-label', UNITS[id].name);
+      chip.hidden = true;
+      this.units.set(id, chip);
+      squad.append(chip);
+    }
+    this.status.append(squad);
     this.hud.append(this.danger, top, this.bossBox, this.hint, this.count, this.status);
     this.hud.hidden = true;
     root.append(this.hud);
@@ -109,6 +119,11 @@ export class Ui {
       this.bossShield.style.width = `${sim.boss.shield > 0 ? (sim.boss.shield / sim.boss.maxShield) * 100 : 0}%`;
     }
     this.weapon.textContent = WEAPONS[sim.weapon].name;
+    for (const [id, node] of this.units) {
+      const n = sim.units[id];
+      node.hidden = n === 0;
+      if (node.textContent !== String(n)) node.textContent = String(n);
+    }
     for (const [id, node] of this.powers) {
       const left = sim.powers[id];
       node.hidden = left <= 0;
@@ -135,7 +150,7 @@ export class Ui {
         this.toast(e.extra ? `${text}, ${gateText(e.extra.kind, e.extra.value)}` : text, !e.good ? 'bad' : e.hidden || e.extra ? 'gold' : '', !!e.extra);
       } else if (e.t === 'crate') {
         const r = e.reward;
-        this.toast(r.type === 'weapon' ? `${WEAPONS[r.weapon].name}!` : r.type === 'power' ? `${POWERS[r.power].name}!` : `+${soldiersText(r.count)}`, 'gold');
+        this.toast(r.type === 'weapon' ? `${WEAPONS[r.weapon].name}!` : r.type === 'power' ? `${POWERS[r.power].name}!` : r.type === 'unit' ? `${UNITS[r.unit].name} ${UNITS[r.unit].about}` : `+${soldiersText(r.count)}`, 'gold', r.type === 'unit');
       } else if (e.t === 'boss') this.toast(e.name, 'bad');
       else if (e.t === 'skill') this.toast(SKILL_HINTS[e.skill], 'bad');
       else if (e.t === 'finalWave') this.toast('Poslední horda!', 'bad');

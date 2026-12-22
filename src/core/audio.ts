@@ -149,7 +149,9 @@ export class GameAudio {
         this.play('crate', 0.7);
         this.chord([392, 523, 659, 784], 0.05, 0.2);
         if (e.reward.type === 'power') this.play(e.reward.power === 'airstrike' ? 'boss' : 'power', 0.6);
-      } else if (e.t === 'crush') this.play('crate', 0.8, 0.8);
+      } else if (e.t === 'heal') this.chord([659, 880], 0.06, 0.1);
+      else if (e.t === 'snipe') this.play('shot-shotgun', 0.45, 1.5);
+      else if (e.t === 'crush') this.play('crate', 0.8, 0.8);
       else if (e.t === 'strike') {
         if (e.kind === 'beam') this.play('shot-laser', 0.6, 0.6);
         else if (e.kind === 'poison') this.play('kill', 0.5, 0.6);

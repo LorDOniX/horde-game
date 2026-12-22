@@ -282,6 +282,14 @@ export class Crowd {
     this.count = 0;
   }
 
+  /** Uvolní jen vlastní kopii; zapečený model sdílí i ostatní davy. */
+  dispose(): void {
+    this.mesh.geometry.dispose();
+    (this.mesh.material as THREE.Material).dispose();
+    this.mesh.customDepthMaterial?.dispose();
+    this.mesh.dispose();
+  }
+
   add(x: number, y: number, z: number, yaw: number, scale: number, clip: string, time: number, flash = 0, tint = 0xffffff, pitch = 0): void {
     if (this.count >= this.mesh.instanceMatrix.count) return;
     const i = this.count++;
@@ -305,11 +313,5 @@ export class Crowd {
       attr.addUpdateRange(0, this.count * attr.itemSize);
       attr.needsUpdate = true;
     }
-  }
-
-  dispose(): void {
-    this.mesh.geometry.dispose();
-    (this.mesh.material as THREE.Material).dispose();
-    this.mesh.dispose();
   }
 }

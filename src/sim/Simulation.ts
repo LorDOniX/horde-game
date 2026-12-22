@@ -1,24 +1,33 @@
 import {
   DESPAWN_Z,
   ENEMIES,
+  FLAMER_POWER,
+  FLAMER_RANGE,
   LANE_WIDTH,
   LEFT_LANE_X,
   MAX_BULLETS,
   MAX_COLUMNS,
   MAX_ENEMIES,
   MAX_SOLDIERS,
+  MEDIC_EVERY,
   POWERS,
   RIGHT_LANE_X,
   ROAD_HALF,
+  SNIPER_EVERY,
+  SNIPER_POWER,
   SOLDIER_SPACING,
   SPAWN_Z,
+  UNITS,
+  UNIT_ORDER,
   WEAPONS,
   type BossSkill,
   type EnemyId,
   type GateKind,
   type PowerId,
+  type UnitId,
   type Upgrades,
   type WeaponId,
+  weaponDps,
 } from './config';
 import type { GateSpec, LevelConfig, LevelEvent, Reward } from './levels';
 import { Rng } from './rng';
@@ -143,6 +152,8 @@ export type SimEvent =
   | { t: 'skill'; skill: BossSkill }
   | { t: 'shieldBroken'; x: number; z: number }
   | { t: 'strike'; kind: HazardKind; shape: 'circle' | 'strip'; x: number; z: number; size: number }
+  | { t: 'heal'; x: number; z: number }
+  | { t: 'snipe'; x: number; z: number; tx: number; tz: number }
   | { t: 'finalWave' }
   | { t: 'end'; won: boolean };
 
@@ -153,6 +164,11 @@ const GRID_MIN_X = -ROAD_HALF - 2;
 const GRID_MIN_Z = SPAWN_Z - 24;
 /** Nad tuto kadenci celé čety se střely slučují do silnějších, aby byl na obrazovce přehled. */
 const MAX_SHOTS_PER_SECOND: Record<WeaponId, number> = { pistol: 300, smg: 340, rifle: 300, shotgun: 420, minigun: 380, rocket: 42, laser: 150 };
+
+/** Úleva po opakovaných prohrách na stejném levelu. */
+export function easeAfter(fails: number): number {
+  return Math.max(0.6, 1 - Math.max(0, fails - 1) * 0.08);
+}
 
 export class Simulation {
   readonly level: LevelConfig;
@@ -173,6 +189,11 @@ export class Simulation {
   kills = 0;
   readonly powers: Record<PowerId, number> = { airstrike: 0, freeze: 0, shield: 0, rage: 0 };
 
+  /** Speciální vojáci v četě. */
+  readonly units: Record<UnitId, number> = { medic: 0, sniper: 0, flamer: 0 };
+  /** Kdo padl a dá se ještě zachránit medikem. */
+  wounded = 0;
+
   enemies: Enemy[] = [];
   boss: Boss | null = null;
   bullets: Bullet[] = [];
@@ -189,10 +210,14 @@ export class Simulation {
   private readonly timeline: { spawnAt: number; event: LevelEvent }[];
   private fireAcc = 0;
   private fireIndex = 0;
+  private healAcc = 0;
+  private snipeAcc = 0;
+  private flameAcc = 0;
   private ids = 1;
   private sorted: number[] = [];
 
-  constructor(level: LevelConfig, upgrades: Upgrades) {
+  /** `ease` pod 1 ubírá nepřátelům výdrž, když se hráči level opakovaně nedaří. */
+  constructor(level: LevelConfig, upgrades: Upgrades, private readonly ease = 1) {
     this.level = level;
     this.upgrades = upgrades;
     this.rng = new Rng(level.id * 104729 + 3);
@@ -211,16 +236,29 @@ export class Simulation {
     return Math.min(1, this.time / this.level.duration);
   }
 
+  get unitCount(): number {
+    return Math.min(this.soldiers, this.units.medic + this.units.sniper + this.units.flamer);
+  }
+
+  /** Běžní vojáci stojí v obdélníku, specialisté v řadě před nimi. */
+  private get regulars(): number {
+    return this.soldiers - this.unitCount;
+  }
+
+  private get unitSpacing(): number {
+    return Math.min(0.72, ((MAX_COLUMNS - 1) * SOLDIER_SPACING) / Math.max(1, this.unitCount - 1));
+  }
+
   get columns(): number {
-    return Math.max(1, Math.min(MAX_COLUMNS, Math.ceil(Math.sqrt(this.soldiers * 1.15))));
+    return Math.max(1, Math.min(MAX_COLUMNS, Math.ceil(Math.sqrt(this.regulars * 1.15))));
   }
 
   get halfWidth(): number {
-    return ((this.columns - 1) * SOLDIER_SPACING) / 2;
+    return Math.max((this.columns - 1) * SOLDIER_SPACING, (this.unitCount - 1) * this.unitSpacing) / 2;
   }
 
   get rows(): number {
-    return Math.ceil(this.soldiers / this.columns);
+    return Math.max(1, Math.ceil(this.regulars / this.columns));
   }
 
   get damageMultiplier(): number {
@@ -233,13 +271,29 @@ export class Simulation {
 
   /** Pozice vojáka ve formaci relativně ke středu čety. */
   slot(index: number, out: { x: number; z: number }): { x: number; z: number } {
+    const units = this.unitCount;
+    if (index < units) {
+      out.x = (index - (units - 1) / 2) * this.unitSpacing;
+      out.z = -0.72;
+      return out;
+    }
     const cols = this.columns;
-    const row = Math.floor(index / cols);
-    const inRow = row === this.rows - 1 ? this.soldiers - row * cols : cols;
-    const col = index - row * cols;
-    out.x = (col - (inRow - 1) / 2) * SOLDIER_SPACING + (row % 2 ? 0.08 : -0.08);
+    const i = index - units;
+    const row = Math.floor(i / cols);
+    const inRow = row === this.rows - 1 ? this.regulars - row * cols : cols;
+    out.x = (i - row * cols - (inRow - 1) / 2) * SOLDIER_SPACING + (row % 2 ? 0.08 : -0.08);
     out.z = row * SOLDIER_SPACING;
     return out;
+  }
+
+  /** Speciální role vojáka podle pořadí ve formaci (první řada). */
+  unitAt(index: number): UnitId | null {
+    let from = 0;
+    for (const id of UNIT_ORDER) {
+      from += this.units[id];
+      if (index < from) return id;
+    }
+    return null;
   }
 
   step(dt: number): void {
@@ -255,6 +309,7 @@ export class Simulation {
     this.updateHazards(dt);
     this.buildGrid();
     this.fire(dt);
+    this.useUnits(dt);
     this.moveBullets(dt);
     this.removeDead();
     this.checkEnd();
@@ -280,18 +335,32 @@ export class Simulation {
             hp: event.hp, maxHp: event.hp, reward: event.reward, hitAt: -9,
           });
           break;
-        case 'boss':
+        case 'boss': {
+          const w = WEAPONS[this.weapon];
+          // Skutečná síla proti jednomu cíli drží délku souboje v rozumných mezích.
+          const dps = this.soldiers * w.damage * w.rate * w.pellets * this.damageMultiplier * this.rateMultiplier;
+          const hp = Math.min(Math.sqrt(event.hp * dps * event.seconds), dps * event.seconds * 1.25) * this.ease;
           this.boss = {
             ...this.makeEnemy(event.enemy, LEFT_LANE_X * 0.6, SPAWN_Z, 1),
-            type: event.enemy, hp: event.hp, maxHp: event.hp, name: event.name, minionHpScale: event.minionHpScale,
+            type: event.enemy, hp, maxHp: hp, name: event.name, minionHpScale: event.minionHpScale,
             mode: 'enter', attackIn: 2.2, summonIn: 5.5, age: 0,
             skills: event.skills, skillIn: 4.2, skillIndex: 0, attackedAt: -9,
             shield: 0, maxShield: 0, shieldLeft: 0, dash: null, beams: 0, beamIn: 0,
           };
           this.events.push({ t: 'boss', name: event.name });
           break;
+        }
       }
     }
+  }
+
+  /**
+   * Vyrovnává rozdíl mezi četou, jakou čekal generátor, a tou skutečnou.
+   * Silnější hráč má pořád výhodu, slabší dostane šanci se zvednout.
+   */
+  private tune(planned: number, weak: number, strong: number): number {
+    const ratio = Math.max(0.05, Math.min(20, (this.soldiers * this.soldierPower) / planned));
+    return Math.pow(ratio, ratio < 1 ? weak : strong);
   }
 
   private spawnGates(specs: GateSpec[], stepCost: number, z: number): void {
@@ -315,6 +384,7 @@ export class Simulation {
   private spawnWave(event: Extract<LevelEvent, { type: 'wave' }>, head: number): void {
     const center = event.lane === 'left' ? LEFT_LANE_X : event.lane === 'right' ? RIGHT_LANE_X : 0;
     const width = event.lane === 'both' ? ROAD_HALF * 2 - 1.2 : LANE_WIDTH;
+    const hpScale = event.hpScale * this.tune(event.power, 0.85, 0.5) * this.ease;
     // Odolnější typy jdou uprostřed hordy, běžci vepředu.
     for (const group of event.groups) {
       const def = ENEMIES[group.enemy];
@@ -326,7 +396,7 @@ export class Simulation {
         const inRow = Math.min(perRow, group.count - row * perRow);
         const x = center + ((i % perRow) - (inRow - 1) / 2) * spacing + this.rng.range(-0.18, 0.18);
         const z = SPAWN_Z + back - row * spacing * 0.95 + this.rng.range(-0.3, 0.3) + head * (this.level.scrollSpeed + def.speed);
-        this.enemies.push(this.makeEnemy(group.enemy, x, Math.min(z, -24), event.hpScale));
+        this.enemies.push(this.makeEnemy(group.enemy, x, Math.min(z, -24), hpScale));
       }
     }
   }
@@ -647,6 +717,54 @@ export class Simulation {
     }
   }
 
+  /** Palebná síla jednoho běžného vojáka se všemi bonusy. */
+  private get soldierPower(): number {
+    return weaponDps(this.weapon) * this.damageMultiplier * this.rateMultiplier;
+  }
+
+  private useUnits(dt: number): void {
+    const { medic, sniper, flamer } = this.units;
+    const p = { x: 0, z: 0 };
+
+    this.healAcc = medic && this.wounded >= 1 ? this.healAcc + dt * medic : 0;
+    if (this.healAcc >= MEDIC_EVERY && this.soldiers < MAX_SOLDIERS) {
+      this.healAcc -= MEDIC_EVERY;
+      this.wounded--;
+      this.soldiers++;
+      this.slot(flamer + sniper, p);
+      this.events.push({ t: 'heal', x: this.x + p.x, z: p.z });
+    }
+
+    this.snipeAcc = Math.min(this.snipeAcc + dt * sniper, SNIPER_EVERY * 2);
+    if (sniper && this.snipeAcc >= SNIPER_EVERY) {
+      let target: Enemy | null = this.boss && this.boss.mode !== 'enter' ? this.boss : null;
+      if (!target) for (const e of this.enemies) if (e.hp > 0 && e.z > -46 && e.z < 0 && (!target || e.hp > target.hp || (e.hp === target.hp && e.z > target.z))) target = e;
+      if (target) {
+        this.snipeAcc -= SNIPER_EVERY;
+        this.slot(flamer + (this.fireIndex % sniper), p);
+        this.events.push({ t: 'snipe', x: this.x + p.x, z: p.z - 0.6, tx: target.x, tz: target.z });
+        this.damage(target, this.soldierPower * SNIPER_POWER, null);
+      }
+    }
+
+    if (!flamer) return;
+    this.flameAcc += dt;
+    if (this.flameAcc < 0.12) return;
+    const damage = this.soldierPower * FLAMER_POWER * this.flameAcc;
+    this.flameAcc = 0;
+    for (let i = 0; i < flamer; i++) {
+      this.slot(i, p);
+      const x = this.x + p.x;
+      const inFlame = (e: Enemy) => {
+        const ahead = p.z - e.z;
+        return ahead > -0.5 && ahead < FLAMER_RANGE + e.radius && Math.abs(e.x - x) < 0.7 + ahead * 0.14 + e.radius;
+      };
+      const burning = this.enemies.filter((e) => e.hp > 0 && inFlame(e));
+      for (const e of burning) if (e.hp > 0) this.damage(e, damage, null);
+      if (this.boss && this.boss.hp > 0 && inFlame(this.boss)) this.damage(this.boss, damage, null);
+    }
+  }
+
   private spawnBullet(x: number, z: number, angle: number, weapon: WeaponId, damage: number): void {
     if (this.bullets.length >= MAX_BULLETS) return;
     const w = WEAPONS[weapon];
@@ -859,6 +977,12 @@ export class Simulation {
   private applyReward(reward: Reward): void {
     if (reward.type === 'soldiers') {
       this.addSoldiers(reward.count);
+    } else if (reward.type === 'unit') {
+      // Když je specialistů dost, přijde místo nich posila.
+      if (this.units[reward.unit] < UNITS[reward.unit].max) {
+        this.units[reward.unit]++;
+        this.addSoldiers(1);
+      } else this.addSoldiers(4);
     } else if (reward.type === 'weapon') {
       if (WEAPONS[reward.weapon].tier > WEAPONS[this.weapon].tier) this.weapon = reward.weapon;
       else this.damageMod += 0.2;
@@ -895,6 +1019,13 @@ export class Simulation {
     if (count <= 0 || (this.powers.shield > 0 && !ignoreShield)) return;
     const lost = Math.min(count, this.soldiers);
     this.soldiers -= lost;
+    this.wounded = Math.min(30, this.wounded + lost * 0.6);
+    // Běžní vojáci kryjí specialisty, ti padnou až jako poslední.
+    for (const id of UNIT_ORDER) {
+      let units = 0;
+      for (const u of UNIT_ORDER) units += this.units[u];
+      this.units[id] -= Math.min(this.units[id], Math.max(0, units - this.soldiers));
+    }
     this.events.push({ t: 'soldierLost', x, z, count: lost });
     if (this.soldiers <= 0) this.finish(false);
   }

@@ -72,6 +72,12 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
   display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 13px;
   border-radius: 12px; background: rgb(22 33 61 / 0.8); color: #fff; font: 400 19px/1 var(--display); font-variant-numeric: tabular-nums;
 }
+.squad { display: flex; gap: 7px; }
+.chip.unit { padding: 0 11px 0 9px; }
+.chip.unit::before { content: ''; width: 18px; height: 18px; border-radius: 50%; border: 5px solid var(--u); }
+.chip.medic { --u: #3ddc7f; }
+.chip.sniper { --u: #ffc533; }
+.chip.flamer { --u: #ff6a2a; }
 .coin { width: 18px; height: 18px; border-radius: 50%; background: var(--gold); box-shadow: inset 0 0 0 3px var(--gold-deep); flex: none; }
 .track { position: relative; }
 .track .flag { position: absolute; right: -3px; top: 50%; translate: 0 -50%; width: 26px; height: 26px; }

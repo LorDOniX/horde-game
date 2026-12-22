@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { WEAPONS, type GateKind } from '../sim/config';
+import type { GateKind } from '../sim/config';
 import type { Crate, Gate } from '../sim/Simulation';
 import type { Assets } from './assets';
+import { Crowd } from './vat';
 import { Label, drawPowerIcon, outlined } from './labels';
 
 const GATE_TEXT: Record<GateKind, string> = {
@@ -107,6 +108,7 @@ export class CrateView {
   readonly group = new THREE.Group();
   private readonly hp = new Label(256, 128);
   private readonly icon: Label | null = null;
+  private readonly recruit: Crowd | null = null;
   private readonly body: THREE.Object3D;
   private readonly prize: THREE.Object3D;
   private readonly materials: THREE.Material[] = [];
@@ -132,6 +134,10 @@ export class CrateView {
       gun.position.sub(center);
       this.prize = new THREE.Group().add(gun);
       this.prize.scale.setScalar(1.7 / Math.max(size.x, size.y, size.z));
+    } else if (reward.type === 'unit') {
+      // Na sudu stojí přímo ten, kdo se přidá.
+      this.recruit = new Crowd(assets.units[reward.unit], 1);
+      this.prize = this.recruit.mesh;
     } else {
       this.icon = new Label(192, 192);
       const color = reward.type === 'power' ? POWER_COLOR[reward.power] : '#2f8bff';
@@ -158,17 +164,15 @@ export class CrateView {
     this.group.add(this.prize);
   }
 
-  static title(crate: Pick<Crate, 'reward'>): string {
-    const r = crate.reward;
-    if (r.type === 'weapon') return WEAPONS[r.weapon].name;
-    return r.type === 'soldiers' ? `+${r.count} vojáků` : r.power;
-  }
-
   update(crate: Crate, time: number): void {
     this.group.position.set(crate.x, 0, crate.z);
     const hit = Math.max(0, 1 - (time - crate.hitAt) / 0.1);
     this.body.scale.set(1 + hit * 0.07, 1 - hit * 0.05, 1 + hit * 0.07);
-    this.prize.position.y = 2.35 + Math.sin(time * 3) * 0.12;
+    if (this.recruit) {
+      this.recruit.begin();
+      this.recruit.add(0, 1.8, 0, Math.sin(time * 1.4) * 0.5, 1.5, 'run', time * 0.5);
+      this.recruit.end();
+    } else this.prize.position.y = 2.35 + Math.sin(time * 3) * 0.12;
     if (crate.reward.type === 'weapon') this.prize.rotation.set(0.25, time * 1.8, 0);
     const n = Math.max(1, Math.ceil(crate.hp));
     const text = n >= 10000 ? `${Math.round(n / 1000)}k` : String(n);
@@ -178,6 +182,7 @@ export class CrateView {
   dispose(): void {
     this.hp.texture.dispose();
     this.icon?.texture.dispose();
+    this.recruit?.dispose();
     for (const m of this.materials) m.dispose();
   }
 }

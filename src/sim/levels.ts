@@ -3,12 +3,14 @@ import {
   BOSS_SKILLS,
   ENEMIES,
   MAX_SOLDIERS,
+  UNITS,
   WEAPON_ORDER,
   weaponDps,
   type BossSkill,
   type EnemyId,
   type GateKind,
   type PowerId,
+  type UnitId,
   type WeaponId,
 } from './config';
 import { Rng } from './rng';
@@ -39,14 +41,15 @@ export interface GateSpec {
   sway?: number;
 }
 
-export type Reward = { type: 'weapon'; weapon: WeaponId } | { type: 'power'; power: PowerId } | { type: 'soldiers'; count: number };
+export type Reward = { type: 'weapon'; weapon: WeaponId } | { type: 'power'; power: PowerId } | { type: 'soldiers'; count: number } | { type: 'unit'; unit: UnitId };
 
 export type LevelEvent =
-  | { type: 'wave'; at: number; groups: { enemy: EnemyId; count: number }[]; hpScale: number; lane: 'left' | 'right' | 'both' }
+  /** `power` je palebná síla, se kterou generátor v tu chvíli počítá. Simulace podle ní výdrž jemně doladí. */
+  | { type: 'wave'; at: number; groups: { enemy: EnemyId; count: number }[]; hpScale: number; lane: 'left' | 'right' | 'both'; power: number }
   /** `at` u bran a sudů je čas, kdy dorazí k četě. */
   | { type: 'gates'; at: number; gates: GateSpec[]; stepCost: number }
   | { type: 'crate'; at: number; hp: number; reward: Reward }
-  | { type: 'boss'; at: number; enemy: 'miniboss' | 'boss'; hp: number; name: string; minionHpScale: number; skills: BossSkill[] };
+  | { type: 'boss'; at: number; enemy: 'miniboss' | 'boss'; hp: number; name: string; minionHpScale: number; skills: BossSkill[]; power: number; seconds: number };
 
 export interface LevelConfig {
   id: number;
@@ -91,7 +94,7 @@ export function difficulty(level: number): number {
 
 function waveGroups(rng: Rng, level: number, budget: number, progress: number): { groups: { enemy: EnemyId; count: number }[]; hpScale: number } {
   const unlocked = (['runner', 'armored', 'exploder', 'tank', 'mutant'] as EnemyId[]).filter(
-    (id) => level >= ENEMIES[id].fromLevel && budget > ENEMIES[id].hp * 3,
+    (id) => level >= ENEMIES[id].fromLevel && progress > 0.02 && budget > ENEMIES[id].hp * 3,
   );
   const mix = new Map<EnemyId, number>([['zombie', 1]]);
   if (unlocked.length && rng.chance(0.35 + progress * 0.4)) {
@@ -141,6 +144,9 @@ export function createLevel(level: number): LevelConfig {
   let itemIndex = 0;
   let multiplies = 0;
   let lastPower: PowerId | null = null;
+  const recruits = (Object.keys(UNITS) as UnitId[]).filter((id) => level >= UNITS[id].fromLevel);
+  // Nový typ jednotky se v levelu, kde se odemkne, ukáže určitě.
+  let nextUnit: UnitId | null = recruits.find((id) => level === UNITS[id].fromLevel) ?? null;
   const itemEnd = duration + (boss ? 32 : 4);
 
   const addItem = (at: number) => {
@@ -153,6 +159,10 @@ export function createLevel(level: number): LevelConfig {
       let reward: Reward;
       if (at <= duration && canUpgrade && slot % 6 === 2) {
         reward = { type: 'weapon', weapon: WEAPON_ORDER[tier + 1] };
+      } else if (recruits.length && (nextUnit || rng.chance(0.42))) {
+        reward = { type: 'unit', unit: nextUnit ?? rng.pick(recruits) };
+        nextUnit = null;
+        soldiers += 1.5;
       } else {
         const options = (['airstrike', 'freeze', 'shield', 'rage'] as PowerId[]).filter((p) => p !== lastPower);
         lastPower = rng.pick(options);
@@ -233,11 +243,12 @@ export function createLevel(level: number): LevelConfig {
     const progress = Math.max(0, Math.min(1, at / duration));
     // Rozjezd je mírný, tlak roste ke konci levelu.
     const ramp = Math.min(1, 0.45 + Math.max(0, at) / 22) * (0.6 + 0.9 * progress);
-    const budget = Math.max(90, power() * 6 * diff * strength * ramp);
-    const { groups, hpScale } = waveGroups(rng, level, budget, progress);
     const roll = rng.next();
     const lane = level >= 4 && progress > 0.3 && roll < 0.14 ? 'both' : level >= 6 && progress > 0.4 && roll < 0.24 ? 'right' : 'left';
-    events.push({ type: 'wave', at, groups, hpScale, lane });
+    // Přes celou šířku se střelba rozptýlí a vpravo se kryje s bonusy, proto jsou takové vlny slabší.
+    const budget = Math.max(90, power() * 6 * diff * strength * ramp * (lane === 'both' ? 0.45 : lane === 'right' ? 0.75 : 1));
+    const { groups, hpScale } = waveGroups(rng, level, budget, progress);
+    events.push({ type: 'wave', at, groups, hpScale, lane, power: power() });
   };
 
   while (itemAt < itemEnd || waveAt < duration) {
@@ -262,10 +273,12 @@ export function createLevel(level: number): LevelConfig {
       name: boss === 'boss' ? BOSS_NAMES[env] : ENEMIES.miniboss.name,
       minionHpScale: Math.max(1, (power() * 1.6 * diff) / (10 * ENEMIES.runner.hp)),
       skills: bossSkills(level, boss),
+      power: power(),
+      seconds: (boss === 'boss' ? 12 : 10) + diff * 6,
     });
   } else {
-    addWave(duration + 1, 1.5);
-    addWave(duration + 3, 1.5);
+    addWave(duration + 1, 1.8);
+    addWave(duration + 3, 1.8);
   }
 
   events.sort((a, b) => a.at - b.at);

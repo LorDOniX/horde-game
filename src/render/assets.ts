@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import type { EnemyId, WeaponId } from '../sim/config';
+import type { EnemyId, UnitId, WeaponId } from '../sim/config';
 import { bakeModel, type BakedModel, type ClipRequest } from './vat';
 
 /** Všechny modely jsou od Kenneyho (kenney.nl, licence CC0). */
@@ -104,6 +104,7 @@ const BOSS_PATHS = [
 
 export interface Assets {
   soldiers: Record<WeaponId, BakedModel>;
+  units: Record<UnitId, BakedModel>;
   guns: Record<WeaponId, THREE.Object3D>;
   enemies: Record<Exclude<EnemyId, 'boss' | 'miniboss'>, { model: BakedModel; tint: number }>;
   bosses: BakedModel[];
@@ -137,23 +138,54 @@ async function bakeBoss(path: string): Promise<BakedModel> {
   ]);
 }
 
-async function bakeSoldier(weapon: WeaponId): Promise<BakedModel> {
-  const gltf = await loadGltf('mini/character-soldier');
-  const root = cloneSkinned(gltf.scene);
-  const gun = (await loadGltf(GUN_MODELS[weapon].path)).scene.clone(true);
+interface UnitLook {
+  body: string;
+  gun: { path: string; scale: number };
+  /** Věc na zádech, podle které se jednotka pozná i zezadu shora. */
+  pack: { path: string; scale: number; at: [number, number, number][] };
+}
+
+export const UNIT_LOOKS: Record<UnitId, UnitLook> = {
+  medic: { body: 'mini/character-female-e', gun: { path: 'blaster/blaster-i', scale: 0.62 }, pack: { path: 'mini/aid-defibrillator-red', scale: 1.15, at: [[0, 0.02, -0.2]] } },
+  sniper: { body: 'mini/character-male-g', gun: { path: 'blaster/blaster-e', scale: 0.62 }, pack: { path: 'survival/bedroll-packed', scale: 1, at: [[0, 0.1, -0.2]] } },
+  flamer: { body: 'mini/character-male-b', gun: { path: 'blaster/blaster-q', scale: 0.72 }, pack: { path: 'survival/bottle-large', scale: 2.4, at: [[-0.1, 0, -0.22], [0.1, 0, -0.22]] } },
+};
+
+async function bakeArmed(body: string, look: { path: string; scale: number }, pack?: UnitLook['pack']): Promise<BakedModel> {
+  const gltf = await loadGltf(body);
+  const root = standard(gltf);
+  const gun = (await loadGltf(look.path)).scene.clone(true);
+  const torso = root.getObjectByName('torso')!;
+  // Blokové postavy jsou větší než mini, zbraň proto přepočteme na stejnou velikost.
+  const k = 1 / root.scale.x;
   // Zbraň je záměrně větší a u pravého boku, aby byla vidět i zezadu shora.
-  gun.scale.setScalar(GUN_MODELS[weapon].scale * 1.25);
-  gun.position.set(-0.19, 0.14, 0.34);
+  gun.scale.setScalar(look.scale * 1.25 * k);
+  gun.position.set(-0.19 * k, 0.14 * k, 0.34 * k);
   gun.rotation.y = Math.PI;
-  root.getObjectByName('torso')!.add(gun);
-  const run = findClip(gltf, 'sprint');
+  torso.add(gun);
+  if (pack) {
+    const source = (await loadGltf(pack.path)).scene;
+    for (const at of pack.at) {
+      const item = source.clone(true);
+      item.scale.setScalar(pack.scale);
+      item.position.set(...at);
+      torso.add(item);
+    }
+  }
   return bakeModel(root, [
-    { name: 'run', clip: mixArms(run, findClip(gltf, 'holding-both'), 'run'), frames: 14 },
+    { name: 'run', clip: mixArms(findClip(gltf, 'sprint'), findClip(gltf, 'holding-both'), 'run'), frames: 14 },
     { name: 'die', clip: findClip(gltf, 'die'), frames: 10 },
   ]);
 }
 
-export async function loadAssets(onProgress: (done: number) => void): Promise<Assets> {
+/** Celá četa v jednom převleku, každá zbraň zvlášť. */
+export async function loadSquad(body: string, track: <T>(p: Promise<T>) => Promise<T> = (p) => p): Promise<Record<WeaponId, BakedModel>> {
+  const weapons = Object.keys(GUN_MODELS) as WeaponId[];
+  const models = await Promise.all(weapons.map((w) => track(bakeArmed(body, GUN_MODELS[w]))));
+  return Object.fromEntries(weapons.map((w, i) => [w, models[i]])) as Record<WeaponId, BakedModel>;
+}
+
+export async function loadAssets(squad: string, onProgress: (done: number) => void): Promise<Assets> {
   const jobs: Promise<unknown>[] = [];
   const track = <T>(p: Promise<T>): Promise<T> => {
     jobs.push(p);
@@ -162,23 +194,23 @@ export async function loadAssets(onProgress: (done: number) => void): Promise<As
   };
   let done = 0;
   const weapons = Object.keys(GUN_MODELS) as WeaponId[];
-  const soldiers = Object.fromEntries(weapons.map((w) => [w, track(bakeSoldier(w))]));
+  const soldiers = loadSquad(squad, track);
+  const units = (Object.keys(UNIT_LOOKS) as UnitId[]).map((id) => [id, track(bakeArmed(UNIT_LOOKS[id].body, UNIT_LOOKS[id].gun, UNIT_LOOKS[id].pack))] as const);
   const guns = Object.fromEntries(weapons.map((w) => [w, track(loadGltf(GUN_MODELS[w].path))]));
   const enemies = Object.entries(ENEMY_LOOKS).map(([id, look]) => [id, look, track(bakeEnemy(look))] as const);
   const bosses = BOSS_PATHS.map((p) => track(bakeBoss(p)));
   const miniboss = track(bakeBoss('blocky/character-d'));
 
   const out = {
-    soldiers: {} as Assets['soldiers'],
+    soldiers: await soldiers,
+    units: {} as Assets['units'],
     guns: {} as Assets['guns'],
     enemies: {} as Assets['enemies'],
     bosses: await Promise.all(bosses),
     miniboss: await miniboss,
   };
-  for (const w of weapons) {
-    out.soldiers[w] = await soldiers[w];
-    out.guns[w] = (await guns[w]).scene;
-  }
+  for (const w of weapons) out.guns[w] = (await guns[w]).scene;
+  for (const [id, model] of units) out.units[id] = await model;
   for (const [id, look, model] of enemies) out.enemies[id as keyof Assets['enemies']] = { model: await model, tint: look.tint };
   return out;
 }

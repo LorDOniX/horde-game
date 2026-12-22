@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ENEMIES, MAX_ENEMIES, MAX_SOLDIERS, ROAD_HALF, type EnemyId, type WeaponId } from '../sim/config';
+import { ENEMIES, MAX_ENEMIES, MAX_SOLDIERS, FLAMER_RANGE, ROAD_HALF, type EnemyId, type UnitId, type WeaponId } from '../sim/config';
 import { ENVIRONMENTS, type EnvironmentId } from '../sim/levels';
 import type { Hazard, HazardKind, SimEvent, Simulation } from '../sim/Simulation';
 import { loadGltf, type Assets } from './assets';
@@ -42,6 +42,8 @@ interface HazardView {
   rock: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
 }
 
+export const UNIT_COLOR: Record<UnitId, number> = { medic: 0x3ddc7f, sniper: 0xffc533, flamer: 0xff6a2a };
+
 const STRIP_FROM = -24;
 const STRIP_TO = 8;
 
@@ -76,6 +78,10 @@ export class View {
   private readonly sun = new THREE.DirectionalLight(0xffffff, 2.5);
   private readonly hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1.5);
   private readonly soldiers: Record<WeaponId, Crowd>;
+  private readonly units: Record<UnitId, Crowd>;
+  /** Barevný kroužek pod specialistou. */
+  private readonly marks: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private readonly tracers: { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; age: number }[] = [];
   private readonly mobs: Record<MobId, Crowd>;
   private readonly bosses: Crowd[];
   private readonly miniboss: Crowd;
@@ -100,6 +106,7 @@ export class View {
   private readonly v = new THREE.Vector3();
   private readonly s = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 1, 0);
+  private readonly tint = new THREE.Color();
   private readonly cameraBase = new THREE.Vector3();
   private readonly lookAt = new THREE.Vector3();
   private shake = 0;
@@ -137,6 +144,7 @@ export class View {
       return c;
     };
     this.soldiers = Object.fromEntries(Object.entries(assets.soldiers).map(([w, m]) => [w, crowd(m, MAX_SOLDIERS + 60)])) as Record<WeaponId, Crowd>;
+    this.units = Object.fromEntries(Object.entries(assets.units).map(([u, m]) => [u, crowd(m, 8)])) as Record<UnitId, Crowd>;
     this.mobs = Object.fromEntries(
       Object.entries(assets.enemies).map(([id, e]) => [id, crowd(e.model, id === 'zombie' || id === 'runner' ? MAX_ENEMIES + 160 : 200)]),
     ) as Record<MobId, Crowd>;
@@ -161,6 +169,21 @@ export class View {
     this.blobs.frustumCulled = false;
     this.blobs.visible = false;
     this.scene.add(this.blobs);
+
+    this.marks = new THREE.InstancedMesh(new THREE.RingGeometry(0.25, 0.37, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ toneMapped: false }), 16);
+    this.marks.setColorAt(0, new THREE.Color());
+    this.marks.frustumCulled = false;
+    this.marks.count = 0;
+    this.scene.add(this.marks);
+    for (let i = 0; i < 4; i++) {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.09, 0.09, 1).translate(0, 0, 0.5),
+        new THREE.MeshBasicMaterial({ color: 0xfff0b0, transparent: true, depthWrite: false, toneMapped: false }),
+      );
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.tracers.push({ mesh, age: 1 });
+    }
 
     this.beam = new THREE.InstancedMesh(
       new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
@@ -357,6 +380,19 @@ export class View {
           this.shake = 0.5;
           this.particles.burst(e.x, 0.7, e.z, 22, { color: [0xe08a4e, 0xb85c3a], speed: 6, size: 0.32, life: 0.7, gravity: 14 });
           break;
+        case 'heal':
+          this.ring(e.x, e.z, 1.1, UNIT_COLOR.medic, 0.5);
+          this.particles.burst(e.x, 1.3, e.z, 8, { color: [0x3ddc7f, 0xffffff], speed: 1.6, size: 0.24, life: 0.7, up: 1.6 });
+          break;
+        case 'snipe': {
+          const tracer = this.tracers.reduce((a, b) => (b.age > a.age ? b : a));
+          tracer.age = 0;
+          tracer.mesh.position.set(e.x, 0.75, e.z);
+          tracer.mesh.scale.z = Math.hypot(e.tx - e.x, e.tz - e.z);
+          tracer.mesh.rotation.y = Math.atan2(e.tx - e.x, e.tz - e.z);
+          this.particles.burst(e.tx, 1, e.tz, 9, { color: [0xfff0b0, 0xffc533], speed: 5, size: 0.26, life: 0.3, glow: true });
+          break;
+        }
         case 'strike':
           this.onStrike(e.kind, e.shape, e.x, e.z, e.size);
           break;
@@ -473,7 +509,8 @@ export class View {
   }
 
   private drawSquad(sim: Simulation, dt: number, running: boolean): void {
-    for (const c of Object.values(this.soldiers)) c.begin();
+    for (const c of [...Object.values(this.soldiers), ...Object.values(this.units)]) c.begin();
+    let marks = 0;
     const crowd = this.soldiers[sim.weapon];
     this.recoil = Math.max(0, this.recoil - dt * 10);
     const p = { x: 0, z: 0 };
@@ -489,9 +526,24 @@ export class View {
       pos.z += (p.z - pos.z) * follow;
       const lean = (sim.x + p.x - pos.x) * 0.5;
       const flash = sim.powers.rage > 0 ? 0.18 + 0.12 * Math.sin(this.time * 14) : 0;
-      crowd.add(pos.x, 0, pos.z + this.recoil * 0.04, Math.PI - lean, UNIT * 0.86, 'run', running ? this.time + i * 0.137 : i * 0.01, flash, sim.powers.rage > 0 ? 0xffc9b0 : 0xffffff);
+      const unit = sim.unitAt(i);
+      if (unit) {
+        this.m.makeTranslation(pos.x, 0.05, pos.z);
+        this.marks.setMatrixAt(marks, this.m);
+        this.marks.setColorAt(marks++, this.tint.setHex(UNIT_COLOR[unit]));
+        if (unit === 'flamer' && running) this.flame(sim, pos.x, pos.z);
+      }
+      (unit ? this.units[unit] : crowd).add(pos.x, 0, pos.z + this.recoil * 0.04, Math.PI - lean, UNIT * 0.86, 'run', running ? this.time + i * 0.137 : i * 0.01, flash, sim.powers.rage > 0 ? 0xffc9b0 : 0xffffff);
     }
     this.shown = sim.soldiers;
+    this.marks.count = marks;
+    this.marks.instanceMatrix.needsUpdate = true;
+    this.marks.instanceColor!.needsUpdate = true;
+    for (const tracer of this.tracers) {
+      tracer.age += dt;
+      tracer.mesh.visible = tracer.age < 0.16;
+      tracer.mesh.material.opacity = 1 - tracer.age / 0.16;
+    }
 
     this.corpses = this.corpses.filter((c) => c.age < 0.95);
     for (const c of this.corpses) {
@@ -499,7 +551,7 @@ export class View {
       this.advanceCorpse(c, dt, running ? sim.level.scrollSpeed : 0);
       crowd.add(c.x, c.age > 0.6 ? -(c.age - 0.6) * 2.2 : 0, c.z, Math.PI, UNIT * 0.86, 'die', c.age * 1.4, c.age < 0.12 ? 0.8 : 0, 0xff9a92);
     }
-    for (const c of Object.values(this.soldiers)) c.end();
+    for (const c of [...Object.values(this.soldiers), ...Object.values(this.units)]) c.end();
 
     const shield = sim.powers.shield;
     this.shield.visible = shield > 0;
@@ -508,6 +560,18 @@ export class View {
       this.shield.position.set(sim.x, 0, depth - 0.2);
       this.shield.scale.set(sim.halfWidth + 1.1, 2.1, depth + 1.1);
       this.shield.material.uniforms.uAlpha.value = shield < 2 ? 0.45 + 0.4 * Math.sin(this.time * 18) : 0.85;
+    }
+  }
+
+  /** Plamen šlehá jen tehdy, když je před ním co pálit. */
+  private flame(sim: Simulation, x: number, z: number): void {
+    const near = (e: { x: number; z: number; radius: number }) => e.z > z - FLAMER_RANGE - e.radius && e.z < z && Math.abs(e.x - x) < 2 + e.radius;
+    if (!sim.enemies.some(near) && !(sim.boss && near(sim.boss))) return;
+    for (let i = 0; i < 2; i++) {
+      this.particles.spawn({
+        x: x + 0.2, y: 0.7, z: z - 0.8, vx: (Math.random() - 0.5) * 4.2, vy: 0.3 + Math.random() * 0.8, vz: -17 - Math.random() * 5,
+        color: [0xffe08a, 0xff9a3c, 0xff5a2e][Math.floor(Math.random() * 3)], size: 0.5, life: 0.4, glow: true, grow: 1.6,
+      });
     }
   }
 

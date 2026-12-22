@@ -104,6 +104,23 @@ export const POWERS: Record<PowerId, { name: string; duration: number }> = {
   rage: { name: 'Zuřivost', duration: 8 },
 };
 
+/** Speciální vojáci, které hráč získá ze sudů. Počítají se do čety a stojí v první řadě. */
+export type UnitId = 'medic' | 'sniper' | 'flamer';
+
+export const UNITS: Record<UnitId, { name: string; about: string; max: number; fromLevel: number }> = {
+  medic: { name: 'Medik', about: 'vrací padlé do čety', max: 3, fromLevel: 2 },
+  sniper: { name: 'Odstřelovač', about: 'míří na nejsilnější', max: 4, fromLevel: 3 },
+  flamer: { name: 'Plamenometčík', about: 'pálí vše zblízka', max: 4, fromLevel: 4 },
+};
+export const UNIT_ORDER: UnitId[] = ['flamer', 'sniper', 'medic'];
+
+export const MEDIC_EVERY = 3.4;
+export const SNIPER_EVERY = 1.5;
+/** Zásah odstřelovače a plamen za sekundu, v násobcích palebné síly jednoho vojáka. */
+export const SNIPER_POWER = 9;
+export const FLAMER_POWER = 2.2;
+export const FLAMER_RANGE = 9.5;
+
 export type UpgradeId = 'squad' | 'damage' | 'rate' | 'coins';
 export type Upgrades = Record<UpgradeId, number>;
 

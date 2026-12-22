@@ -15,7 +15,7 @@ root.append(splash);
 async function boot(): Promise<void> {
   const bar = splash.querySelector<HTMLElement>('i')!;
   const [assets] = await Promise.all([
-    loadAssets((done) => (bar.style.width = `${Math.round(done * 100)}%`)),
+    loadAssets('mini/character-soldier', (done) => (bar.style.width = `${Math.round(done * 100)}%`)),
     document.fonts.load("40px 'Titan One'", 'Aěř0'),
   ]);
   const view = new View(canvas, assets);
