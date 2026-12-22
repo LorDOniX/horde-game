@@ -12,11 +12,19 @@ npm test         # testy herní logiky
 npm run build    # produkční verze do dist/
 ```
 
+## Co ve hře je
+
+- levely bez konce (generátor), každý druhý až třetí končí bossem; každý velký boss má vlastní útok
+- brány, které jde střelbou vylepšit, násobiče, riskantní volby a překvapení
+- specialisté v četě: medik, odstřelovač, plamenometčík
+- hvězdy za levely, denní odměna, převleky za mince a nekonečný režim s rekordem
+
 ## Kde co je
 
 - `src/sim/config.ts`: zbraně, nepřátelé, vylepšení a ostatní čísla pro vyvažování
 - `src/sim/levels.ts`: generátor levelů, level číslo N vznikne vždy stejně
 - `src/sim/Simulation.ts`: herní logika bez vykreslování (60 kroků za sekundu)
+- `src/core/`: běh hry, uložený postup, hvězdy, odměny, převleky a zvuk
 - `src/render/`: vykreslování ve Three.js
 - `src/ui/`: menu a herní rozhraní
 

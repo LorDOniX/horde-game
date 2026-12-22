@@ -59,6 +59,8 @@ export interface LevelConfig {
   duration: number;
   startWeapon: WeaponId;
   boss: 'miniboss' | 'boss' | null;
+  /** Nekonečný režim: hraje se na vzdálenost, bossové chodí pravidelně. */
+  endless: boolean;
   events: LevelEvent[];
 }
 
@@ -125,10 +127,26 @@ function waveGroups(rng: Rng, level: number, budget: number, progress: number): 
  * jak silná bude četa, a podle něj dávkuje výdrž nepřátel, sudů a bran.
  */
 export function createLevel(level: number): LevelConfig {
-  const rng = new Rng(level * 7919 + 17);
-  const diff = difficulty(level);
-  const duration = Math.min(52 + level * 3, 95);
-  const boss = bossFor(level);
+  return build(level, null);
+}
+
+/** Vzdálenost bossů v nekonečném režimu, v sekundách. */
+export const ENDLESS_CYCLE = 80;
+
+/** Nekonečný běh na úrovni daného levelu; `seed` rozhodne o prostředí i pořadí událostí. */
+export function createEndless(level: number, seed: number): LevelConfig {
+  return build(level, seed);
+}
+
+function build(level: number, seed: number | null): LevelConfig {
+  const endless = seed !== null;
+  const rng = new Rng(endless ? seed : level * 7919 + 17);
+  const environment = endless ? rng.pick(ENVIRONMENTS) : environmentFor(level);
+  // V nekonečném režimu obtížnost roste s časem, dokud četa nepadne.
+  const diffAt = (at: number) => (endless ? 0.26 + difficulty(level) * 0.25 + Math.max(0, at) / 340 : difficulty(level));
+  const duration = endless ? 1200 : Math.min(52 + level * 3, 95);
+  const climax = endless ? 110 : duration;
+  const boss = endless ? null : bossFor(level);
   const scrollSpeed = Math.min(5 + level * 0.06, 6.4);
   const startTier = level < 4 ? 0 : level < 10 ? 1 : 2;
   const events: LevelEvent[] = [];
@@ -150,7 +168,7 @@ export function createLevel(level: number): LevelConfig {
   const itemEnd = duration + (boss ? 32 : 4);
 
   const addItem = (at: number) => {
-    const progress = Math.min(1, at / duration);
+    const progress = Math.min(1, at / climax);
     const gain = Math.round(2 + progress * 3 + Math.min(5, level * 0.25));
     const slot = itemIndex++;
     // Každá třetí věc na pravé straně je sud, zbytek jsou brány.
@@ -240,22 +258,44 @@ export function createLevel(level: number): LevelConfig {
   };
 
   const addWave = (at: number, strength: number) => {
-    const progress = Math.max(0, Math.min(1, at / duration));
+    const progress = Math.max(0, Math.min(1, at / climax));
     // Rozjezd je mírný, tlak roste ke konci levelu.
     const ramp = Math.min(1, 0.45 + Math.max(0, at) / 22) * (0.6 + 0.9 * progress);
     const roll = rng.next();
     const lane = level >= 4 && progress > 0.3 && roll < 0.14 ? 'both' : level >= 6 && progress > 0.4 && roll < 0.24 ? 'right' : 'left';
     // Přes celou šířku se střelba rozptýlí a vpravo se kryje s bonusy, proto jsou takové vlny slabší.
-    const budget = Math.max(90, power() * 6 * diff * strength * ramp * (lane === 'both' ? 0.45 : lane === 'right' ? 0.75 : 1));
+    const budget = Math.max(90, power() * 6 * diffAt(at) * strength * ramp * (lane === 'both' ? 0.45 : lane === 'right' ? 0.75 : 1));
     const { groups, hpScale } = waveGroups(rng, level, budget, progress);
     events.push({ type: 'wave', at, groups, hpScale, lane, power: power() });
   };
+
+  const addBoss = (at: number, enemy: 'miniboss' | 'boss', skills: BossSkill[]) => {
+    const diff = diffAt(at);
+    events.push({
+      type: 'boss',
+      at,
+      enemy,
+      hp: Math.round(power() * (enemy === 'boss' ? 21 : 13) * (diff * 0.8 + 0.12)),
+      name: enemy === 'boss' ? BOSS_NAMES[ENVIRONMENTS.indexOf(environment)] : ENEMIES.miniboss.name,
+      minionHpScale: Math.max(1, (power() * 1.6 * diff) / (10 * ENEMIES.runner.hp)),
+      skills,
+      power: power(),
+      seconds: (enemy === 'boss' ? 12 : 10) + Math.min(1, diff) * 6,
+    });
+  };
+  let bossAt = endless ? ENDLESS_CYCLE - 5 : Infinity;
 
   while (itemAt < itemEnd || waveAt < duration) {
     // Vlna se objeví zhruba 10 s před střetem, proto ji poměřujeme s dřívější silou čety.
     if (itemAt < waveAt + 8 || waveAt >= duration) {
       if (itemAt < itemEnd) addItem(itemAt);
       itemAt += rng.range(4.6, 5.8);
+    } else if (waveAt > bossAt - 4) {
+      // Během souboje s bossem nechodí další vlny.
+      const round = Math.round((bossAt + 5) / ENDLESS_CYCLE);
+      addBoss(bossAt, round % 2 ? 'miniboss' : 'boss', [rng.pick(BOSS_SKILLS)]);
+      waveAt = bossAt + 24;
+      bossAt += ENDLESS_CYCLE;
     } else {
       addWave(waveAt, rng.range(0.85, 1.2));
       waveAt += rng.range(4.6, 6.2);
@@ -263,24 +303,11 @@ export function createLevel(level: number): LevelConfig {
     if (itemAt >= itemEnd && waveAt >= duration) break;
   }
 
-  if (boss) {
-    const env = Math.floor((level - 1) / 3) % ENVIRONMENTS.length;
-    events.push({
-      type: 'boss',
-      at: duration + 3,
-      enemy: boss,
-      hp: Math.round(power() * (boss === 'boss' ? 21 : 13) * (diff * 0.8 + 0.12)),
-      name: boss === 'boss' ? BOSS_NAMES[env] : ENEMIES.miniboss.name,
-      minionHpScale: Math.max(1, (power() * 1.6 * diff) / (10 * ENEMIES.runner.hp)),
-      skills: bossSkills(level, boss),
-      power: power(),
-      seconds: (boss === 'boss' ? 12 : 10) + diff * 6,
-    });
-  } else {
+  if (!boss && !endless) {
     addWave(duration + 1, 1.8);
     addWave(duration + 3, 1.8);
-  }
+  } else if (boss) addBoss(duration + 3, boss, bossSkills(level, boss));
 
   events.sort((a, b) => a.at - b.at);
-  return { id: level, environment: environmentFor(level), scrollSpeed, duration, startWeapon: WEAPON_ORDER[startTier], boss, events };
+  return { id: level, environment, endless, scrollSpeed, duration, startWeapon: WEAPON_ORDER[startTier], boss, events };
 }

@@ -29,6 +29,7 @@ import {
   type WeaponId,
   weaponDps,
 } from './config';
+import { ENDLESS_CYCLE } from './levels';
 import type { GateSpec, LevelConfig, LevelEvent, Reward } from './levels';
 import { Rng } from './rng';
 
@@ -233,7 +234,12 @@ export class Simulation {
 
   /** 0–1: jak daleko je hráč v levelu (bez bosse). */
   get progress(): number {
+    if (this.level.endless) return Math.min(1, (this.time % ENDLESS_CYCLE) / (ENDLESS_CYCLE - 5));
     return Math.min(1, this.time / this.level.duration);
+  }
+
+  get meters(): number {
+    return Math.floor(this.time * this.level.scrollSpeed);
   }
 
   get unitCount(): number {
@@ -359,7 +365,9 @@ export class Simulation {
    * Silnější hráč má pořád výhodu, slabší dostane šanci se zvednout.
    */
   private tune(planned: number, weak: number, strong: number): number {
-    const ratio = Math.max(0.05, Math.min(20, (this.soldiers * this.soldierPower) / planned));
+    const ratio = Math.max(0.05, (this.soldiers * this.soldierPower) / planned);
+    // V nekonečném režimu drží nepřátelé krok s četou úplně, jinak by silná četa nikdy nepadla.
+    if (this.level.endless) return ratio;
     return Math.pow(ratio, ratio < 1 ? weak : strong);
   }
 
@@ -1042,7 +1050,8 @@ export class Simulation {
 
   private finish(won: boolean): void {
     this.state = won ? 'won' : 'lost';
-    if (won) this.coins += (30 + this.level.id * 12) * (1 + this.upgrades.coins * 0.1);
+    if (this.level.endless) this.coins += this.meters * 0.25 * (1 + this.level.id * 0.04) * (1 + this.upgrades.coins * 0.1);
+    else if (won) this.coins += (30 + this.level.id * 12) * (1 + this.upgrades.coins * 0.1);
     this.coins = Math.round(this.coins);
     this.events.push({ t: 'end', won });
   }

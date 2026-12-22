@@ -1,10 +1,18 @@
 import { POWERS, SKILL_HINTS, UNITS, UNIT_ORDER, UPGRADES, WEAPONS, upgradeCost, type GateKind, type PowerId, type UnitId, type UpgradeId } from '../sim/config';
 import { ENVIRONMENT_NAMES, bossFor, environmentFor } from '../sim/levels';
 import type { SimEvent, Simulation } from '../sim/Simulation';
+import { ENDLESS_FROM, STAR_SHARE, dailyState, starsOf, type Outcome } from '../core/progress';
 import type { SaveData } from '../core/save';
+import { SKINS, SKIN_ORDER, type SkinId } from '../core/skins';
 import { gateValue } from '../render/items';
 
+const STAR = 'M12 1.8l3.1 6.5 7.1.9-5.2 4.9 1.3 7.1L12 17.8l-6.3 3.4L7 14.1 1.8 9.2l7.1-.9z';
+
 const ICON = {
+  star: `<svg viewBox="0 0 24 24"><path d="${STAR}"/></svg>`,
+  endless: '<svg viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="4.2" stroke-linecap="round"><path d="M16 12c-3-5-5-6.5-8-6.5a6.5 6.5 0 000 13c3 0 5-1.5 8-6.5s5-6.5 8-6.5a6.5 6.5 0 010 13c-3 0-5-1.5-8-6.5z"/></svg>',
+  shirt: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8.5 2.5L1.5 6l2.300 5.300 2.700-1V21.5h11V10.300l2.700 1L22.5 6l-7-3.5a3.600 3.600 0 01-7 0z"/></svg>',
+  gift: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 7h20v5H2zM3.5 13.5h7.300V22H3.5zM13.200 13.5h7.300V22h-7.300z"/><path d="M12 7C9 7 5.5 6 5.5 3.800 5.5 1 10.5 1.5 12 7zm0 0c3 0 6.5-1 6.5-3.200C18.5 1 13.5 1.5 12 7z" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>',
   pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg>',
   left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
   right: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
@@ -18,6 +26,11 @@ const POWER_COLORS: Record<PowerId, string> = { airstrike: '#c9480a', freeze: '#
 
 export interface UiActions {
   play(level: number): void;
+  endless(): void;
+  skin(id: SkinId): Promise<void>;
+  portraits(): Promise<Map<string, string>>;
+  /** Vyzvedne denní odměnu a vrátí počet mincí. */
+  claim(): number;
   pause(): void;
   resume(): void;
   menu(): void;
@@ -31,6 +44,16 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', html 
   if (html) e.innerHTML = html;
   return e;
 }
+
+function starRow(count: number, className = ''): HTMLElement {
+  const row = el('div', `stars ${className}`, ICON.star.repeat(3));
+  row.setAttribute('role', 'img');
+  row.setAttribute('aria-label', `Hvězdy: ${count} ze 3`);
+  [...row.children].forEach((s, i) => s.classList.toggle('on', i < count));
+  return row;
+}
+
+const number = (n: number) => n.toLocaleString('cs');
 
 function soldiersText(n: number): string {
   return n === 1 ? '1 voják' : n >= 2 && n <= 4 ? `${n} vojáci` : `${n} vojáků`;
@@ -102,9 +125,9 @@ export class Ui {
   showHud(sim: Simulation): void {
     this.closeScreen();
     this.hud.hidden = false;
-    this.levelChip.textContent = `Level ${sim.level.id}`;
-    this.goal.innerHTML = sim.level.boss ? ICON.skull : ICON.flag;
-    this.hint.hidden = sim.level.id > 2;
+    this.levelChip.textContent = sim.level.endless ? '0 m' : `Level ${sim.level.id}`;
+    this.goal.innerHTML = sim.level.boss || sim.level.endless ? ICON.skull : ICON.flag;
+    this.hint.hidden = sim.level.id > 2 || sim.level.endless;
     this.shownCount = -1;
     this.toastEl?.remove();
     this.count.className = 'count';
@@ -112,6 +135,7 @@ export class Ui {
 
   updateHud(sim: Simulation, project: (x: number, y: number, z: number) => { x: number; y: number }): void {
     this.progress.style.width = `${sim.progress * 100}%`;
+    if (sim.level.endless) this.levelChip.textContent = `${number(sim.meters)} m`;
     this.bossBox.hidden = !sim.boss;
     if (sim.boss) {
       this.bossName.textContent = sim.boss.name;
@@ -193,7 +217,7 @@ export class Ui {
   private topRow(): HTMLElement {
     const top = el('div', 'menu-top');
     const coins = el('span', 'chip', '<i class="coin"></i>');
-    coins.append(String(this.save.coins));
+    coins.append(number(this.save.coins));
     const sound = el('button', 'icon-btn', this.save.muted ? ICON.mute : ICON.sound);
     sound.setAttribute('aria-label', this.save.muted ? 'Zapnout zvuk' : 'Vypnout zvuk');
     sound.addEventListener('click', () => {
@@ -217,7 +241,7 @@ export class Ui {
       const effect = el('small');
       effect.textContent = def.effect(level + (max ? 0 : 1));
       const price = el('span', 'cost', max ? 'max' : '<i class="coin"></i>');
-      if (!max) price.append(String(cost));
+      if (!max) price.append(number(cost));
       b.append(name, price, effect);
       b.disabled = max || this.save.coins < cost;
       b.addEventListener('click', () => {
@@ -246,13 +270,104 @@ export class Ui {
       next.addEventListener('click', () => { level++; render(); });
       const boss = bossFor(level);
       const info = el('div', '', `<h2>Level ${level}</h2><p>${ENVIRONMENT_NAMES[environmentFor(level)]}</p>${boss ? `<p class="tag">${boss === 'boss' ? 'Velký boss' : 'Malý boss'}</p>` : '<p>Hordy</p>'}`);
+      info.querySelector('h2')!.after(starRow(starsOf(this.save, level)));
       picker.append(prev, info, next);
-      card.append(picker, this.button('Hrát', 'btn', () => this.actions.play(level)), this.upgradeGrid(render));
+      card.append(picker, this.button('Hrát', 'btn', () => this.actions.play(level)), this.modes(level), this.upgradeGrid(render));
       const logo = el('h1', 'logo', 'Horde<span>Assault</span>');
       const head = el('div');
       head.append(this.topRow(), logo);
       logo.style.marginTop = '18px';
       screen.replaceChildren(head, card);
+    };
+    render();
+    this.open(screen);
+  }
+
+  /** Tlačítka pod „Hrát“: nekonečný režim, postavy a denní odměna. */
+  private modes(level: number): HTMLElement {
+    const row = el('div', 'modes');
+    const tile = (icon: string, title: string, note: string, onClick: () => void) => {
+      const b = el('button', 'mode', icon);
+      const name = el('b');
+      name.textContent = title;
+      const small = el('small');
+      small.textContent = note;
+      b.append(name, small);
+      b.addEventListener('click', onClick);
+      row.append(b);
+      return b;
+    };
+    const open = this.save.unlocked >= ENDLESS_FROM;
+    const endless = tile(ICON.endless, 'Nekonečno', !open ? `od levelu ${ENDLESS_FROM}` : this.save.best ? `${number(this.save.best)} m` : 'nový režim', () => this.actions.endless());
+    endless.disabled = !open;
+    tile(ICON.shirt, 'Postavy', `${this.save.skins.length} z ${SKIN_ORDER.length}`, () => this.showSkins(level));
+    const daily = dailyState(this.save);
+    tile(ICON.gift, 'Odměna', daily.ready ? 'vyzvedni si' : 'zase zítra', () => this.showDaily(level)).classList.toggle('ready', daily.ready);
+    return row;
+  }
+
+  private showSkins(level: number): void {
+    const screen = el('div', 'screen dim');
+    let pictures: Map<string, string> | null = null;
+    const render = () => {
+      const card = el('div', 'card', '<h2 class="title">Postavy</h2>');
+      const grid = el('div', 'skins');
+      for (const id of SKIN_ORDER) {
+        const skin = SKINS[id];
+        const owned = this.save.skins.includes(id);
+        const on = this.save.skin === id;
+        const b = el('button', `skin${on ? ' on' : ''}`);
+        const img = el('img');
+        img.alt = '';
+        img.src = pictures?.get(skin.body) ?? 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+        const name = el('b');
+        name.textContent = skin.name;
+        const state = el('span', owned ? 'state' : 'cost', owned ? '' : '<i class="coin"></i>');
+        state.append(on ? 'vybráno' : owned ? 'vybrat' : number(skin.cost));
+        b.append(img, name, state);
+        b.disabled = !owned && this.save.coins < skin.cost;
+        b.setAttribute('aria-pressed', String(on));
+        b.addEventListener('click', () => {
+          void this.actions.skin(id);
+          render();
+        });
+        grid.append(b);
+      }
+      const back = this.button('Zpět', 'btn second', () => this.showMenu(level));
+      card.append(grid, back);
+      screen.replaceChildren(this.topRow(), card);
+    };
+    render();
+    this.open(screen);
+    void this.actions.portraits().then((p) => {
+      pictures = p;
+      if (this.screen === screen) render();
+    });
+  }
+
+  private showDaily(level: number): void {
+    const screen = el('div', 'screen dim');
+    const render = () => {
+      const { ready, day, rewards } = dailyState(this.save);
+      const card = el('div', 'card', `<h2 class="title">Denní odměna</h2><p class="lead">${ready ? 'Přijď každý den, sedmý je největší.' : 'Dnešní odměnu už máš, další čeká zítra.'}</p>`);
+      const grid = el('div', 'days');
+      rewards.forEach((coins, i) => {
+        const taken = i < day || (i === day && !ready);
+        const box = el('div', `day${taken ? ' taken' : ''}${i === day && ready ? ' today' : ''}`, `<small>${i + 1}. den</small><i class="coin"></i>`);
+        const b = el('b');
+        b.textContent = taken ? 'máš' : number(coins);
+        box.append(b);
+        grid.append(box);
+      });
+      card.append(grid);
+      if (ready) card.append(this.button(`Vyzvednout ${number(rewards[day])}`, 'btn', () => {
+        this.actions.claim();
+        render();
+      }));
+      const back = this.button('Zpět', 'btn second', () => this.showMenu(level));
+      back.style.marginTop = '14px';
+      card.append(back);
+      screen.replaceChildren(this.topRow(), card);
     };
     render();
     this.open(screen);
@@ -269,19 +384,29 @@ export class Ui {
     this.open(screen);
   }
 
-  showResult(sim: Simulation): void {
+  showResult(sim: Simulation, outcome: Outcome): void {
     this.hud.hidden = true;
     const won = sim.state === 'won';
+    let animated = false;
     const screen = el('div', 'screen dim');
     const render = () => {
-      const card = el('div', `card result ${won ? 'won' : 'lost'}`);
-      card.innerHTML = `<h2>${won ? 'Vítězství!' : 'Četa padla'}</h2><p>${won ? `Level ${sim.level.id} je za tebou.` : `Dostal ses na ${Math.round(sim.progress * 100)} % levelu ${sim.level.id}.`}</p>
-        <div class="stats"><div><b>${sim.kills}</b><span>zabito</span></div><div><b>${sim.peakSoldiers}</b><span>největší četa</span></div><div><b>+${sim.coins}</b><span>mincí</span></div></div>`;
-      const next = won ? sim.level.id + 1 : sim.level.id;
+      const { endless, id } = sim.level;
+      const card = el('div', `card result ${won || outcome.record ? 'won' : 'lost'}`);
+      const share = Math.round((sim.soldiers / sim.peakSoldiers) * 100);
+      const title = endless ? `${number(outcome.meters)} m` : won ? 'Vítězství!' : 'Četa padla';
+      const note = endless
+        ? outcome.record ? 'Nový rekord!' : `Tvůj rekord je ${number(this.save.best)} m.`
+        : won ? `Do cíle došlo ${share} % čety.${outcome.stars < 3 ? ` Na ${outcome.stars + 1}. hvězdu je potřeba ${Math.round(STAR_SHARE[outcome.stars] * 100)} %.` : ''}`
+          : `Dostal ses na ${Math.round(sim.progress * 100)} % levelu ${id}.`;
+      card.innerHTML = `<h2>${title}</h2><p>${note}</p>
+        <div class="stats"><div><b>${number(sim.kills)}</b><span>zabito</span></div><div><b>${sim.peakSoldiers}</b><span>největší četa</span></div><div><b>+${number(sim.coins + outcome.starBonus)}</b><span>mincí</span></div></div>`;
+      if (won && !endless) card.querySelector('h2')!.after(starRow(outcome.stars, animated ? 'big' : 'big pop'));
+      animated = true;
+      const next = won ? id + 1 : id;
       const row = el('div', 'row');
       const menu = this.button('Menu', 'btn second', () => this.actions.menu());
       menu.style.cssText = 'width:auto;padding-inline:22px;min-height:60px';
-      row.append(menu, this.button(won ? 'Další level' : 'Zkusit znovu', 'btn', () => this.actions.play(next)));
+      row.append(menu, this.button(endless ? 'Hrát znovu' : won ? 'Další level' : 'Zkusit znovu', 'btn', () => (endless ? this.actions.endless() : this.actions.play(next))));
       card.append(row, this.upgradeGrid(render));
       screen.replaceChildren(this.topRow(), card);
     };

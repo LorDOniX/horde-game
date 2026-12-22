@@ -1,6 +1,7 @@
 import './ui/style.css';
 import { Game } from './core/Game';
 import { loadSave } from './core/save';
+import { SKINS } from './core/skins';
 import { loadAssets } from './render/assets';
 import { View } from './render/View';
 
@@ -14,13 +15,14 @@ root.append(splash);
 
 async function boot(): Promise<void> {
   const bar = splash.querySelector<HTMLElement>('i')!;
+  const save = loadSave();
   const [assets] = await Promise.all([
-    loadAssets('mini/character-soldier', (done) => (bar.style.width = `${Math.round(done * 100)}%`)),
+    loadAssets(SKINS[save.skin].body, (done) => (bar.style.width = `${Math.round(done * 100)}%`)),
     document.fonts.load("40px 'Titan One'", 'Aěř0'),
   ]);
   const view = new View(canvas, assets);
   await view.init('survival/barrel', 5.3);
-  const game = new Game(view, canvas, root, loadSave());
+  const game = new Game(view, canvas, root, save);
   await game.start();
   splash.remove();
   if (import.meta.env.DEV) Object.assign(window, { game, view });

@@ -1,12 +1,16 @@
 import { upgradeCost, type UpgradeId } from '../sim/config';
-import { createLevel } from '../sim/levels';
-import { Simulation } from '../sim/Simulation';
+import { createEndless, createLevel } from '../sim/levels';
+import { Simulation, easeAfter } from '../sim/Simulation';
 import { botTarget } from '../sim/bot';
 import type { View } from '../render/View';
 import { Ui } from '../ui/Ui';
 import { GameAudio } from './audio';
 import { Input } from './input';
+import { claimDaily, settle, type Outcome } from './progress';
 import { writeSave, type SaveData } from './save';
+import { SKINS, type SkinId } from './skins';
+import { loadSquad } from '../render/assets';
+import { portraits } from '../render/portraits';
 
 type Mode = 'menu' | 'playing' | 'paused' | 'ending' | 'result';
 
@@ -26,8 +30,12 @@ export class Game {
   private quality = 0;
   private slowFrames = 0;
   private busy = false;
+  private outcome: Outcome | null = null;
+  /** Převlek, který má četa právě na sobě. */
+  private worn: SkinId;
 
   constructor(private readonly view: View, canvas: HTMLCanvasElement, uiRoot: HTMLElement, private readonly save: SaveData) {
+    this.worn = save.skin;
     this.audio = new GameAudio(save.muted);
     this.sim = this.demo();
     this.ui = new Ui(uiRoot, save, this.actions());
@@ -51,10 +59,19 @@ export class Game {
   private actions() {
     return {
       play: (level: number) => void this.play(level),
+      endless: () => void this.play(null),
       pause: () => this.pause(),
       resume: () => this.resume(),
       menu: () => void this.menu(),
       buy: (id: UpgradeId) => this.buy(id),
+      skin: (id: SkinId) => this.pickSkin(id),
+      portraits: () => portraits(Object.values(SKINS).map((s) => s.body)),
+      claim: () => {
+        const got = claimDaily(this.save);
+        writeSave(this.save);
+        if (got) this.audio.buy();
+        return got;
+      },
       toggleSound: () => {
         this.save.muted = !this.save.muted;
         this.audio.setMuted(this.save.muted);
@@ -76,11 +93,15 @@ export class Game {
     this.view.renderer.setAnimationLoop((now) => this.tick(now));
   }
 
-  private async play(level: number): Promise<void> {
+  /** `level` null spustí nekonečný režim. */
+  private async play(level: number | null): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     this.audio.click();
-    const sim = new Simulation(createLevel(level), this.save.upgrades);
+    const { fails, unlocked, upgrades } = this.save;
+    const sim = level === null
+      ? new Simulation(createEndless(unlocked, Math.floor(Math.random() * 1e9)), { ...upgrades })
+      : new Simulation(createLevel(level), { ...upgrades }, easeAfter(fails.level === level ? fails.count : 0));
     await this.view.setEnvironment(sim.level.environment);
     this.sim = sim;
     this.view.begin();
@@ -125,6 +146,24 @@ export class Game {
     this.save.upgrades[id]++;
     writeSave(this.save);
     this.audio.buy();
+  }
+
+  /** Koupí převlek, pokud ho hráč ještě nemá, a obleče ho četě. */
+  private async pickSkin(id: SkinId): Promise<void> {
+    const { save } = this;
+    if (!save.skins.includes(id)) {
+      if (save.coins < SKINS[id].cost) return;
+      save.coins -= SKINS[id].cost;
+      save.skins.push(id);
+      this.audio.buy();
+    } else this.audio.click();
+    save.skin = id;
+    writeSave(save);
+    const models = await loadSquad(SKINS[id].body);
+    // Mezitím mohl hráč vybrat jiný převlek.
+    if (save.skin !== id || this.worn === id) return;
+    this.worn = id;
+    this.view.setSquad(models);
   }
 
   private resize(): void {
@@ -184,7 +223,7 @@ export class Game {
       this.endTimer -= dt;
       if (this.endTimer <= 0) {
         this.mode = 'result';
-        this.ui.showResult(sim);
+        this.ui.showResult(sim, this.outcome!);
       }
     } else if (this.mode === 'menu' && sim.state !== 'running') {
       this.sim = this.demo();
@@ -195,8 +234,7 @@ export class Game {
   private finish(): void {
     this.audio.stopMusic();
     const { sim, save } = this;
-    save.coins += sim.coins;
-    if (sim.state === 'won') save.unlocked = Math.max(save.unlocked, sim.level.id + 1);
+    this.outcome = settle(save, sim);
     writeSave(save);
     this.mode = 'ending';
     this.endTimer = sim.state === 'won' ? 1.9 : 1.2;

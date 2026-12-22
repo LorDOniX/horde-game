@@ -77,7 +77,7 @@ export class View {
   private readonly assets: Assets;
   private readonly sun = new THREE.DirectionalLight(0xffffff, 2.5);
   private readonly hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1.5);
-  private readonly soldiers: Record<WeaponId, Crowd>;
+  private soldiers!: Record<WeaponId, Crowd>;
   private readonly units: Record<UnitId, Crowd>;
   /** Barevný kroužek pod specialistou. */
   private readonly marks: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
@@ -143,7 +143,7 @@ export class View {
       this.scene.add(c.mesh);
       return c;
     };
-    this.soldiers = Object.fromEntries(Object.entries(assets.soldiers).map(([w, m]) => [w, crowd(m, MAX_SOLDIERS + 60)])) as Record<WeaponId, Crowd>;
+    this.setSquad(assets.soldiers);
     this.units = Object.fromEntries(Object.entries(assets.units).map(([u, m]) => [u, crowd(m, 8)])) as Record<UnitId, Crowd>;
     this.mobs = Object.fromEntries(
       Object.entries(assets.enemies).map(([id, e]) => [id, crowd(e.model, id === 'zombie' || id === 'runner' ? MAX_ENEMIES + 160 : 200)]),
@@ -255,6 +255,19 @@ export class View {
     source.scale.setScalar(barrelScale);
     source.traverse((o) => (o.castShadow = true));
     this.barrel = new THREE.Group().add(source);
+  }
+
+  /** Vymění vzhled celé čety. */
+  setSquad(models: Assets['soldiers']): void {
+    for (const c of Object.values(this.soldiers ?? {})) {
+      this.scene.remove(c.mesh);
+      c.dispose();
+    }
+    this.soldiers = Object.fromEntries(Object.entries(models).map(([w, m]) => {
+      const c = new Crowd(m, MAX_SOLDIERS + 60);
+      this.scene.add(c.mesh);
+      return [w, c];
+    })) as Record<WeaponId, Crowd>;
   }
 
   setShadows(on: boolean): void {
