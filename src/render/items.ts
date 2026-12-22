@@ -14,7 +14,7 @@ const GATE_TEXT: Record<GateKind, string> = {
 };
 
 export function gateValue(kind: GateKind, value: number): string {
-  if (kind === 'multiply') return `×${value}`;
+  if (kind === 'multiply') return `×${String(value).replace('.', ',')}`;
   const sign = value >= 0 ? '+' : '−';
   return `${sign}${Math.abs(value)}${kind === 'damage' || kind === 'rate' ? ' %' : ''}`;
 }
@@ -28,6 +28,8 @@ const GOOD: Record<GateKind, number> = {
   multishot: 0x9a5cf0,
 };
 const BAD = 0xe8413a;
+const MYSTERY = 0x7a4df0;
+const RISK = 0xff8a1f;
 
 const post = new THREE.CylinderGeometry(0.1, 0.12, 3, 8).translate(0, 1.5, 0);
 const cap = new THREE.SphereGeometry(0.17, 10, 8);
@@ -35,13 +37,14 @@ const plane = new THREE.PlaneGeometry(1, 1);
 
 export class GateView {
   readonly group = new THREE.Group();
-  private readonly label = new Label(512, 384);
+  private readonly label: Label;
   private readonly panel: THREE.MeshBasicMaterial;
   private readonly frame: THREE.MeshLambertMaterial;
   private readonly text: THREE.MeshBasicMaterial;
   private readonly textMesh: THREE.Mesh;
 
   constructor(gate: Gate) {
+    this.label = new Label(512, gate.extra ? 540 : 384);
     this.panel = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false });
     this.frame = new THREE.MeshLambertMaterial();
     this.text = new THREE.MeshBasicMaterial({ map: this.label.texture, transparent: true, depthWrite: false, toneMapped: false });
@@ -67,16 +70,26 @@ export class GateView {
 
   update(gate: Gate, time: number): void {
     this.group.position.set(gate.x, 0, gate.z);
-    const color = gate.value >= 0 ? GOOD[gate.kind] : BAD;
+    const color = gate.hidden ? MYSTERY : gate.extra ? RISK : gate.value >= 0 ? GOOD[gate.kind] : BAD;
     this.panel.color.setHex(color);
     this.frame.color.setHex(color).lerp(new THREE.Color(0xffffff), 0.25);
     const hit = Math.max(0, 1 - (time - gate.hitAt) / 0.12);
-    this.panel.opacity = 0.48 + hit * 0.25;
-    const size = Math.min(gate.width - 0.12, 3.5) * (1 + hit * 0.05);
-    this.textMesh.scale.set(size, size * 0.75, 1);
+    this.panel.opacity = (gate.hidden || gate.extra ? 0.62 : 0.48) + hit * 0.25;
+    const size = Math.min(gate.width - 0.12, 3.5) * (1 + (gate.step ? hit * 0.05 : 0));
+    this.textMesh.scale.set(size, size * (gate.extra ? 540 / 512 : 0.75), 1);
     this.label.draw(`${gate.kind}${gate.value}`, (ctx, w, h) => {
-      outlined(ctx, gateValue(gate.kind, gate.value), w / 2, h * 0.38, 200, w * 0.92);
-      outlined(ctx, GATE_TEXT[gate.kind], w / 2, h * 0.79, 80, w * 0.94);
+      if (gate.hidden) {
+        outlined(ctx, '?', w / 2, h * 0.5, 300, w);
+      } else if (gate.extra) {
+        // Zisk nahoře, cena dole.
+        outlined(ctx, gateValue(gate.kind, gate.value), w / 2, h * 0.17, 170, w * 0.96);
+        outlined(ctx, GATE_TEXT[gate.kind], w / 2, h * 0.41, 84, w * 0.96);
+        outlined(ctx, gateValue(gate.extra.kind, gate.extra.value), w / 2, h * 0.66, 140, w * 0.96, '#ffc9c2');
+        outlined(ctx, GATE_TEXT[gate.extra.kind], w / 2, h * 0.88, 84, w * 0.96, '#ffc9c2');
+      } else {
+        outlined(ctx, gateValue(gate.kind, gate.value), w / 2, h * 0.38, 200, w * 0.92);
+        outlined(ctx, GATE_TEXT[gate.kind], w / 2, h * 0.79, 80, w * 0.94);
+      }
     });
   }
 

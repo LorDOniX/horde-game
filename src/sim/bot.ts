@@ -1,4 +1,4 @@
-import { ROAD_HALF } from './config';
+import { ROAD_HALF, type GateKind } from './config';
 import type { Simulation } from './Simulation';
 
 /** Nejbližší místo na silnici, kde četu nic nezasáhne; null = teď nic nehrozí. */
@@ -34,8 +34,9 @@ export function botTarget(sim: Simulation): number {
   const next = sim.gates.filter((g) => g.z < 0).sort((a, b) => b.z - a.z);
   if (next.length) {
     const pair = next.filter((g) => g.group === next[0].group);
-    const score = (g: (typeof pair)[number]) =>
-      g.kind === 'soldiers' ? g.value * 2 : g.kind === 'multiply' ? sim.soldiers * 2 : g.kind === 'pierce' || g.kind === 'multishot' ? 30 : g.value;
+    const worth = (kind: GateKind, value: number) =>
+      kind === 'soldiers' ? value * 2 : kind === 'multiply' ? sim.soldiers * (value - 0.8) * 2 : kind === 'pierce' || kind === 'multishot' ? 30 : value;
+    const score = (g: (typeof pair)[number]) => (g.hidden ? 12 : worth(g.kind, g.value) + (g.extra ? worth(g.extra.kind, g.extra.value) : 0));
     const best = pair.reduce((a, b) => (score(b) > score(a) ? b : a));
     const t = arrival(best.z);
     if (t < 0.9) return score(best) > 0 ? best.x : -2;

@@ -90,6 +90,10 @@ export interface Gate {
   stepCost: number;
   charge: number;
   hitAt: number;
+  extra?: { kind: GateKind; value: number };
+  hidden?: boolean;
+  sway: number;
+  baseX: number;
 }
 
 export interface Crate {
@@ -130,7 +134,7 @@ export type SimEvent =
   | { t: 'explosion'; x: number; z: number; radius: number }
   | { t: 'soldierLost'; x: number; z: number; count: number }
   | { t: 'soldiersGained'; count: number }
-  | { t: 'gate'; kind: GateKind; value: number; good: boolean; x: number }
+  | { t: 'gate'; kind: GateKind; value: number; extra?: { kind: GateKind; value: number }; hidden: boolean; good: boolean; x: number }
   | { t: 'gateStep'; x: number; z: number }
   | { t: 'crate'; reward: Reward; x: number; z: number }
   | { t: 'crush'; x: number; z: number }
@@ -292,10 +296,10 @@ export class Simulation {
 
   private spawnGates(specs: GateSpec[], stepCost: number, z: number): void {
     const group = this.ids++;
-    const width = specs.length === 1 ? LANE_WIDTH - 0.8 : LANE_WIDTH / 2 - 0.1;
+    const width = specs.length > 1 ? LANE_WIDTH / 2 - 0.1 : specs[0].sway ? 2.7 : LANE_WIDTH - 0.8;
     specs.forEach((spec, i) => {
       const x = specs.length === 1 ? RIGHT_LANE_X : RIGHT_LANE_X + (i - 0.5) * (LANE_WIDTH / 2);
-      this.gates.push({ ...spec, id: this.ids++, group, x, z, width, stepCost, charge: 0, hitAt: -9 });
+      this.gates.push({ ...spec, id: this.ids++, group, x, z, width, stepCost, charge: 0, hitAt: -9, sway: spec.sway ?? 0, baseX: x });
     });
   }
 
@@ -341,6 +345,7 @@ export class Simulation {
     const usedGroups = new Set<number>();
     for (const gate of this.gates) {
       gate.z += dz;
+      if (gate.sway) gate.x = gate.baseX + Math.sin(this.time * 1.7 + gate.id) * gate.sway;
       if (gate.z >= 0 && gate.z - dz < 0 && !usedGroups.has(gate.group) && Math.abs(gate.x - this.x) <= gate.width / 2 + 0.12) {
         usedGroups.add(gate.group);
         this.applyGate(gate);
@@ -712,7 +717,7 @@ export class Simulation {
         gate.charge += b.damage;
         while (gate.charge >= gate.stepCost && gate.value < gate.max) {
           gate.charge -= gate.stepCost;
-          gate.value = Math.min(gate.max, gate.value + gate.step);
+          gate.value = Math.min(gate.max, Math.round((gate.value + gate.step) * 10) / 10);
           this.events.push({ t: 'gateStep', x: gate.x, z: gate.z });
         }
       }
@@ -816,11 +821,17 @@ export class Simulation {
   // ---------- Bonusy ----------
 
   private applyGate(gate: Gate): void {
-    const v = gate.value;
-    switch (gate.kind) {
+    // Ztráty až nakonec, aby riskantní brána nejdřív dala, co slibuje.
+    this.applyEffect(gate.kind, gate.value, gate.x);
+    if (gate.extra) this.applyEffect(gate.extra.kind, gate.extra.value, gate.x);
+    this.events.push({ t: 'gate', kind: gate.kind, value: gate.value, extra: gate.extra, hidden: !!gate.hidden, good: gate.value >= 0, x: gate.x });
+  }
+
+  private applyEffect(kind: GateKind, v: number, x: number): void {
+    switch (kind) {
       case 'soldiers':
         if (v >= 0) this.addSoldiers(v);
-        else this.loseSoldiers(Math.min(-v, this.soldiers - 1), gate.x, 0, true);
+        else this.loseSoldiers(Math.min(-v, this.soldiers - 1), x, 0, true);
         break;
       case 'multiply':
         this.addSoldiers(Math.round(this.soldiers * (v - 1)));
@@ -838,7 +849,6 @@ export class Simulation {
         this.multishot = Math.min(3, this.multishot + v);
         break;
     }
-    this.events.push({ t: 'gate', kind: gate.kind, value: v, good: v >= 0, x: gate.x });
   }
 
   private openCrate(crate: Crate): void {

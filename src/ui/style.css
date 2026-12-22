@@ -98,6 +98,7 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
   position: absolute; left: 50%; top: max(118px, 15%); translate: -50% 0; width: max-content; max-width: 94%; text-align: center; color: #fff;
   font: 400 clamp(30px, 9vw, 46px)/1 var(--display); -webkit-text-stroke: 8px var(--ink); paint-order: stroke fill; animation: toast 1.25s forwards;
 }
+.toast.small { font-size: clamp(22px, 6.4vw, 32px); -webkit-text-stroke-width: 7px; }
 .toast.bad { color: #ff8d84; }
 .toast.gold { color: var(--gold); }
 @keyframes toast { 0% { transform: scale(0.5); opacity: 0; } 14% { transform: scale(1.1); opacity: 1; } 24%, 74% { transform: none; opacity: 1; } 100% { transform: translateY(-34px); opacity: 0; } }

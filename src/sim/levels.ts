@@ -31,6 +31,12 @@ export interface GateSpec {
   /** O kolik se hodnota zvedne za jeden „krok“ střelby. 0 = pevná brána. */
   step: number;
   max: number;
+  /** Druhý účinek riskantní brány. */
+  extra?: { kind: GateKind; value: number };
+  /** Obsah brány se hráči ukáže až po průchodu. */
+  hidden?: boolean;
+  /** O kolik metrů brána jezdí do stran. */
+  sway?: number;
 }
 
 export type Reward = { type: 'weapon'; weapon: WeaponId } | { type: 'power'; power: PowerId } | { type: 'soldiers'; count: number };
@@ -133,7 +139,7 @@ export function createLevel(level: number): LevelConfig {
   let itemAt = 4.5;
   let waveAt = -4;
   let itemIndex = 0;
-  let multiplied = false;
+  let multiplies = 0;
   let lastPower: PowerId | null = null;
   const itemEnd = duration + (boss ? 32 : 4);
 
@@ -167,29 +173,57 @@ export function createLevel(level: number): LevelConfig {
       };
       const r = rng.next();
       let gates: GateSpec[];
+      let cost = stepCost;
+      let added = 0;
       if (slot < 2) {
         gates = [plus(gain)];
-      } else if (!multiplied && progress > 0.45 && r < 0.35) {
-        multiplied = true;
-        gates = [{ kind: 'multiply', value: 2, step: 0, max: 2 }, { kind: 'soldiers', value: -(gain + 4), step: 1, max: 6 }];
-        soldiers *= 1.6;
-      } else if (r < 0.3) {
-        gates = [plus(gain)];
-      } else if (r < 0.62) {
+        added = gain * 0.75;
+      } else if (progress > 0.3 && multiplies < 2 && r < 0.2) {
+        // Násobič začíná nízko a střelbou se dá vytáhnout až na ×2.
+        multiplies++;
+        gates = [{ kind: 'multiply', value: 1.2, step: 0.1, max: 2 }, plus(Math.max(2, gain - 2))];
+        cost = Math.max(stepCost * 0.8, power() * 0.3);
+        added = soldiers * 0.4;
+      } else if (r < 0.34) {
+        gates = [{ ...plus(gain + 1), sway: level >= 4 && rng.chance(0.6) ? 1.3 : 0 }];
+        added = gain * 0.75;
+      } else if (r < 0.52) {
         gates = [plus(gain), bonus()];
-      } else if (r < 0.8) {
+        added = gain * 0.75;
+      } else if (r < 0.64) {
         // Záporná brána: buď ji hráč včas přestřílí do plusu, nebo se jí vyhne.
         gates = [{ kind: 'soldiers', value: -gain, step: 1, max: gain + 3 }];
-        soldiers -= gain * 0.5;
-      } else {
+        added = -gain * 0.25;
+      } else if (r < 0.75 || level < 3) {
         const bad: GateSpec = rng.chance(0.5)
           ? { kind: 'rate', value: -15, step: 3, max: 9 }
           : { kind: 'damage', value: -15, step: 3, max: 9 };
         gates = [bonus(), bad];
+      } else if (r < 0.9) {
+        // Riskantní volba: velký zisk něco stojí, vedle je menší jistota.
+        const risky = rng.pick<GateSpec>([
+          { kind: 'soldiers', value: gain * 2 + 3, step: 0, max: 0, extra: { kind: 'damage', value: -18 } },
+          { kind: 'soldiers', value: gain * 2 + 3, step: 0, max: 0, extra: { kind: 'rate', value: -15 } },
+          { kind: 'damage', value: 45, step: 0, max: 0, extra: { kind: 'soldiers', value: -(gain + 2) } },
+          { kind: 'rate', value: 35, step: 0, max: 0, extra: { kind: 'soldiers', value: -(gain + 2) } },
+        ]);
+        gates = [risky, plus(Math.max(2, gain - 2))];
+        added = gain * 0.7;
+      } else {
+        const surprise = rng.pick<Pick<GateSpec, 'kind' | 'value'>>([
+          { kind: 'soldiers', value: gain * 2 + 4 },
+          { kind: 'soldiers', value: gain * 2 + 4 },
+          { kind: 'damage', value: 35 },
+          { kind: 'multishot', value: 1 },
+          { kind: 'soldiers', value: -gain },
+          { kind: 'rate', value: -12 },
+        ]);
+        gates = [{ ...surprise, step: 0, max: 0, hidden: true }, plus(Math.max(2, gain - 2))];
+        added = gain * 0.7;
       }
       if (gates.length === 2 && rng.chance(0.5)) gates.reverse();
-      events.push({ type: 'gates', at, gates, stepCost });
-      if (gates.some((g) => g.kind === 'soldiers' && g.value > 0)) soldiers += gain * 0.75;
+      events.push({ type: 'gates', at, gates, stepCost: cost });
+      if (added) soldiers += added;
       else mods *= 1.07;
     }
     soldiers = Math.max(1, Math.min(MAX_SOLDIERS * 0.8, soldiers));

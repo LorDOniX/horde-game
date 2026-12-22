@@ -1,4 +1,4 @@
-import { POWERS, SKILL_HINTS, UPGRADES, WEAPONS, upgradeCost, type PowerId, type UpgradeId } from '../sim/config';
+import { POWERS, SKILL_HINTS, UPGRADES, WEAPONS, upgradeCost, type GateKind, type PowerId, type UpgradeId } from '../sim/config';
 import { ENVIRONMENT_NAMES, bossFor, environmentFor } from '../sim/levels';
 import type { SimEvent, Simulation } from '../sim/Simulation';
 import type { SaveData } from '../core/save';
@@ -34,6 +34,12 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', html 
 
 function soldiersText(n: number): string {
   return n === 1 ? '1 voják' : n >= 2 && n <= 4 ? `${n} vojáci` : `${n} vojáků`;
+}
+
+function gateText(kind: GateKind, value: number): string {
+  if (kind === 'soldiers') return `${value < 0 ? '−' : '+'}${soldiersText(Math.abs(value))}`;
+  const what = { multiply: 'vojáků', damage: 'poškození', rate: 'kadence', pierce: 'průraz', multishot: 'střela navíc' }[kind];
+  return `${gateValue(kind, value)} ${what}`;
 }
 
 export class Ui {
@@ -125,9 +131,8 @@ export class Ui {
   handle(events: SimEvent[]): void {
     for (const e of events) {
       if (e.t === 'gate') {
-        const v = gateValue(e.kind, e.value);
-        const what = { soldiers: 'vojáků', multiply: 'vojáků', damage: 'poškození', rate: 'kadence', pierce: 'průraz', multishot: 'střela navíc' }[e.kind];
-        this.toast(e.kind === 'soldiers' ? `${e.value < 0 ? '−' : '+'}${soldiersText(Math.abs(e.value))}` : `${v} ${what}`, e.good ? '' : 'bad');
+        const text = gateText(e.kind, e.value);
+        this.toast(e.extra ? `${text}, ${gateText(e.extra.kind, e.extra.value)}` : text, !e.good ? 'bad' : e.hidden || e.extra ? 'gold' : '', !!e.extra);
       } else if (e.t === 'crate') {
         const r = e.reward;
         this.toast(r.type === 'weapon' ? `${WEAPONS[r.weapon].name}!` : r.type === 'power' ? `${POWERS[r.power].name}!` : `+${soldiersText(r.count)}`, 'gold');
@@ -142,9 +147,9 @@ export class Ui {
     }
   }
 
-  private toast(text: string, kind: string): void {
+  private toast(text: string, kind: string, small = false): void {
     this.toastEl?.remove();
-    this.toastEl = el('div', `toast ${kind}`);
+    this.toastEl = el('div', `toast ${kind}${small ? ' small' : ''}`);
     this.toastEl.textContent = text;
     this.toastEl.addEventListener('animationend', (e) => (e.target as HTMLElement).remove());
     this.hud.append(this.toastEl);
