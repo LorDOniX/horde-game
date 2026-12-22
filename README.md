@@ -19,3 +19,8 @@ npm run build    # produkční verze do dist/
 - `src/sim/Simulation.ts`: herní logika bez vykreslování (60 kroků za sekundu)
 - `src/render/`: vykreslování ve Three.js
 - `src/ui/`: menu a herní rozhraní
+
+## Modely a zvuky
+
+Vše od [Kenneyho](https://kenney.nl) pod licencí CC0, vybrané kusy jsou v `public/models` a `public/sounds`.
+Kdo co představuje, je v `src/render/assets.ts`; rekvizity jednotlivých prostředí jsou v `src/render/themes.ts`.

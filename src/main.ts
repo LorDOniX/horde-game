@@ -19,7 +19,7 @@ async function boot(): Promise<void> {
     document.fonts.load("40px 'Titan One'", 'Aěř0'),
   ]);
   const view = new View(canvas, assets);
-  await view.init('graveyard/pumpkin', 2.4);
+  await view.init('station/container-tall', 1.95);
   const game = new Game(view, canvas, root, loadSave());
   await game.start();
   splash.remove();

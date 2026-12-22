@@ -213,7 +213,7 @@ export class View {
     for (let i = 0; i < 24; i++) {
       const d = (lo + hi) / 2;
       this.frameAt(d, pitch);
-      const side = this.v.set(ROAD_HALF + 0.1, 0, 1).project(this.camera).x;
+      const side = this.v.set(ROAD_HALF + 0.75, 0, 1).project(this.camera).x;
       const near = this.v.set(0, 0, 6.3).project(this.camera).y;
       if (side > 0.98 || near < -1 || (aspect > 1 && d < 27)) lo = d;
       else hi = d;

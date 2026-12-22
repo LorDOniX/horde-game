@@ -94,7 +94,7 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 @keyframes pop { 40% { font-size: 48px; } }
 
 .toast {
-  position: absolute; left: 50%; top: 27%; translate: -50% 0; width: max-content; max-width: 94%; text-align: center; color: #fff;
+  position: absolute; left: 50%; top: max(118px, 15%); translate: -50% 0; width: max-content; max-width: 94%; text-align: center; color: #fff;
   font: 400 clamp(30px, 9vw, 46px)/1 var(--display); -webkit-text-stroke: 8px var(--ink); paint-order: stroke fill; animation: toast 1.25s forwards;
 }
 .toast.bad { color: #ff8d84; }
@@ -132,7 +132,7 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 .btn.second:active { box-shadow: 0 1px 0 #bdb5d3; }
 .row { display: flex; gap: 10px; }
 
-.upgrades { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 16px; }
+.upgrades { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 16px; }
 .upgrade { display: grid; grid-template-columns: 1fr auto; gap: 2px 6px; text-align: left; padding: 10px 11px; border-radius: 15px; background: #fff; box-shadow: 0 3px 0 #cfc8e2; align-items: center; }
 .upgrade b { font: 400 19px/1.1 var(--display); }
 .upgrade small { grid-column: 1; font-size: 14px; color: var(--muted); }
@@ -152,8 +152,15 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 
 @media (max-height: 620px) {
   .screen { justify-content: flex-start; }
-  .logo { font-size: 38px; }
+  .logo { font-size: 32px; -webkit-text-stroke-width: 7px; }
   .logo span { display: inline; }
+}
+@media (max-width: 350px) {
+  .upgrades { gap: 6px; }
+  .upgrade { padding: 8px; grid-template-columns: minmax(0, 1fr); }
+  .upgrade b { font-size: 16px; }
+  .upgrade small { font-size: 13px; }
+  .upgrade .cost { grid-row: auto; grid-column: 1; justify-self: start; font-size: 14px; padding: 6px 7px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .danger.on { animation-duration: 0.01s; }

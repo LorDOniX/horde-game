@@ -67,13 +67,13 @@ function mixArms(body: THREE.AnimationClip, arms: THREE.AnimationClip, name: str
 }
 
 export const GUN_MODELS: Record<WeaponId, { path: string; scale: number }> = {
-  pistol: { path: 'mini/weapon-shooter', scale: 1 },
-  smg: { path: 'mini/weapon-shooter', scale: 1 },
-  rifle: { path: 'mini/weapon-shooter', scale: 1 },
-  shotgun: { path: 'mini/weapon-shooter', scale: 1 },
-  minigun: { path: 'mini/weapon-shooter', scale: 1 },
-  rocket: { path: 'mini/weapon-shooter', scale: 1 },
-  laser: { path: 'mini/weapon-shooter', scale: 1 },
+  pistol: { path: 'blaster/blaster-b', scale: 0.62 },
+  smg: { path: 'blaster/blaster-n', scale: 0.6 },
+  rifle: { path: 'blaster/blaster-d', scale: 0.6 },
+  shotgun: { path: 'blaster/blaster-g', scale: 0.72 },
+  minigun: { path: 'blaster/blaster-p', scale: 0.74 },
+  rocket: { path: 'blaster/blaster-h', scale: 0.95 },
+  laser: { path: 'blaster/blaster-f', scale: 0.56 },
 };
 
 interface EnemyLook {
@@ -88,17 +88,17 @@ const ENEMY_LOOKS: Record<Exclude<EnemyId, 'boss' | 'miniboss'>, EnemyLook> = {
   runner: { path: 'graveyard/character-skeleton', run: 'sprint', arms: null, tint: 0xffffff },
   armored: { path: 'mini/character-knight', run: 'walk', arms: null, tint: 0xffffff },
   exploder: { path: 'mini/character-robot', run: 'sprint', arms: null, tint: 0xff8a5c },
-  tank: { path: 'graveyard/character-keeper', run: 'walk', arms: null, tint: 0xffffff },
+  tank: { path: 'blocky/character-o', run: 'walk', arms: null, tint: 0xffffff },
   mutant: { path: 'mini/character-alien', run: 'walk', arms: 'holding-both', tint: 0xffffff },
 };
 
 /** Boss podle prostředí, ve stejném pořadí jako ENVIRONMENTS. */
 const BOSS_PATHS = [
   'graveyard/character-vampire',
-  'graveyard/character-zombie',
+  'blocky/character-l',
   'graveyard/character-skeleton',
   'graveyard/character-ghost',
-  'mini/character-robot',
+  'blocky/character-g',
   'graveyard/character-keeper',
 ];
 
@@ -110,6 +110,14 @@ export interface Assets {
   miniboss: BakedModel;
 }
 
+/** Kopie modelu srovnaná na stejnou výšku, sady mají různá měřítka. */
+function standard(gltf: GLTF): THREE.Object3D {
+  const root = cloneSkinned(gltf.scene);
+  const height = new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3()).y;
+  if (height > 0.9) root.scale.multiplyScalar(0.76 / height);
+  return root;
+}
+
 async function bakeEnemy(look: EnemyLook): Promise<BakedModel> {
   const gltf = await loadGltf(look.path);
   const run = findClip(gltf, look.run);
@@ -117,12 +125,12 @@ async function bakeEnemy(look: EnemyLook): Promise<BakedModel> {
     { name: 'run', clip: look.arms ? mixArms(run, findClip(gltf, look.arms), 'run') : run, frames: 14 },
     { name: 'die', clip: findClip(gltf, 'die'), frames: 10 },
   ];
-  return bakeModel(cloneSkinned(gltf.scene), clips);
+  return bakeModel(standard(gltf), clips);
 }
 
 async function bakeBoss(path: string): Promise<BakedModel> {
   const gltf = await loadGltf(path);
-  return bakeModel(cloneSkinned(gltf.scene), [
+  return bakeModel(standard(gltf), [
     { name: 'run', clip: findClip(gltf, 'walk'), frames: 18 },
     { name: 'attack', clip: findClip(gltf, 'attack-melee-right'), frames: 16 },
     { name: 'die', clip: findClip(gltf, 'die'), frames: 14 },
@@ -133,8 +141,10 @@ async function bakeSoldier(weapon: WeaponId): Promise<BakedModel> {
   const gltf = await loadGltf('mini/character-soldier');
   const root = cloneSkinned(gltf.scene);
   const gun = (await loadGltf(GUN_MODELS[weapon].path)).scene.clone(true);
-  gun.scale.setScalar(GUN_MODELS[weapon].scale);
-  gun.position.set(-0.02, 0.2, 0.3);
+  // Zbraň je záměrně větší a u pravého boku, aby byla vidět i zezadu shora.
+  gun.scale.setScalar(GUN_MODELS[weapon].scale * 1.25);
+  gun.position.set(-0.19, 0.14, 0.34);
+  gun.rotation.y = Math.PI;
   root.getObjectByName('torso')!.add(gun);
   const run = findClip(gltf, 'sprint');
   return bakeModel(root, [
@@ -156,7 +166,7 @@ export async function loadAssets(onProgress: (done: number) => void): Promise<As
   const guns = Object.fromEntries(weapons.map((w) => [w, track(loadGltf(GUN_MODELS[w].path))]));
   const enemies = Object.entries(ENEMY_LOOKS).map(([id, look]) => [id, look, track(bakeEnemy(look))] as const);
   const bosses = BOSS_PATHS.map((p) => track(bakeBoss(p)));
-  const miniboss = track(bakeBoss('mini/character-raider'));
+  const miniboss = track(bakeBoss('blocky/character-d'));
 
   const out = {
     soldiers: {} as Assets['soldiers'],

@@ -467,7 +467,7 @@ export class Simulation {
       // Prvočíselný krok rozhodí výstřely po celé četě.
       this.fireIndex = (this.fireIndex + 37) % this.soldiers;
       this.slot(this.fireIndex, p);
-      const x = this.x + p.x + 0.1;
+      const x = this.x + p.x + 0.2;
       const z = p.z - 0.55;
       const lanes = this.multishot;
       for (let m = 0; m < lanes; m++) {

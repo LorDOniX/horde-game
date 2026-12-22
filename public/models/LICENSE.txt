@@ -1,0 +1,5 @@
+Modely v této složce a zvuky v ../sounds vytvořil Kenney (www.kenney.nl).
+Licence: Creative Commons Zero, CC0 (http://creativecommons.org/publicdomain/zero/1.0/).
+
+Sady: Mini Characters, Blocky Characters, Graveyard Kit, Blaster Kit, City Kit Roads,
+City Kit Industrial, Nature Kit, Space Station Kit, Watercraft Kit, Sci-fi Sounds, Impact Sounds.

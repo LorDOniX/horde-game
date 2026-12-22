@@ -135,18 +135,24 @@ export class Environment {
           const mesh = o as THREE.Mesh;
           if (!mesh.isMesh) return;
           const material = mesh.material as THREE.MeshLambertMaterial;
-          const key = `${path.split('/')[0]}|${material.map?.uuid ? 'map' : material.color.getHexString()}|${tint}`;
-          let bucket = buckets.get(key);
+          // Modely bez textury (Nature Kit) mají desítky barev; ty jdou do vrcholů, ať stačí jeden materiál.
+          const kit = material.map ? path.split('/')[0] : 'colors';
+          let bucket = buckets.get(kit);
           if (!bucket) {
             const m = material.clone();
-            m.color.multiply(new THREE.Color(tint));
-            buckets.set(key, (bucket = { material: m, parts: [] }));
+            m.color.set(0xffffff);
+            m.vertexColors = true;
+            buckets.set(kit, (bucket = { material: m, parts: [] }));
           }
           const geometry = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
           for (const name of Object.keys(geometry.attributes)) if (!['position', 'normal', 'uv'].includes(name)) geometry.deleteAttribute(name);
-          if (!geometry.getAttribute('uv')) {
-            geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(geometry.getAttribute('position').count * 2), 2));
-          }
+          const count = geometry.getAttribute('position').count;
+          if (!geometry.getAttribute('uv')) geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+          const color = new THREE.Color(tint);
+          color.multiply(material.color);
+          const colors = new Float32Array(count * 3);
+          for (let i = 0; i < count; i++) color.toArray(colors, i * 3);
+          geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
           geometry.applyMatrix4(new THREE.Matrix4().multiplyMatrices(matrix, mesh.matrixWorld));
           bucket.parts.push(geometry);
         });
@@ -155,6 +161,7 @@ export class Environment {
       for (const s of this.theme.scatter) {
         for (const side of [-1, 1]) {
           for (let i = 0; i < s.count; i++) {
+            if (s.chance !== undefined && !rng.chance(s.chance)) continue;
             const z = s.even ? ((i + 0.5) / s.count - 0.5) * CHUNK : rng.range(-CHUNK / 2, CHUNK / 2);
             const x = side * rng.range(s.from, s.to);
             const turn = s.turn ?? 'free';
