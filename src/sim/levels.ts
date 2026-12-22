@@ -1,0 +1,228 @@
+import {
+  BOSS_NAMES,
+  ENEMIES,
+  MAX_SOLDIERS,
+  WEAPON_ORDER,
+  weaponDps,
+  type EnemyId,
+  type GateKind,
+  type PowerId,
+  type WeaponId,
+} from './config';
+import { Rng } from './rng';
+
+export type EnvironmentId = 'bridge' | 'city' | 'desert' | 'snow' | 'space' | 'jungle';
+export const ENVIRONMENTS: EnvironmentId[] = ['bridge', 'city', 'desert', 'snow', 'space', 'jungle'];
+export const ENVIRONMENT_NAMES: Record<EnvironmentId, string> = {
+  bridge: 'Most přes moře',
+  city: 'Opuštěné město',
+  desert: 'Pouštní dálnice',
+  snow: 'Zasněžená základna',
+  space: 'Vesmírná stanice',
+  jungle: 'Džungle',
+};
+
+export interface GateSpec {
+  kind: GateKind;
+  /** Vojáci: počet. Násobení: násobitel. Poškození a kadence: procenta. */
+  value: number;
+  /** O kolik se hodnota zvedne za jeden „krok“ střelby. 0 = pevná brána. */
+  step: number;
+  max: number;
+}
+
+export type Reward = { type: 'weapon'; weapon: WeaponId } | { type: 'power'; power: PowerId } | { type: 'soldiers'; count: number };
+
+export type LevelEvent =
+  | { type: 'wave'; at: number; groups: { enemy: EnemyId; count: number }[]; hpScale: number; lane: 'left' | 'right' | 'both' }
+  /** `at` u bran a sudů je čas, kdy dorazí k četě. */
+  | { type: 'gates'; at: number; gates: GateSpec[]; stepCost: number }
+  | { type: 'crate'; at: number; hp: number; reward: Reward }
+  | { type: 'boss'; at: number; enemy: 'miniboss' | 'boss'; hp: number; name: string; minionHpScale: number };
+
+export interface LevelConfig {
+  id: number;
+  environment: EnvironmentId;
+  scrollSpeed: number;
+  /** Čas, kdy končí pravidelné vlny (poté už jen boss nebo poslední horda). */
+  duration: number;
+  startWeapon: WeaponId;
+  boss: 'miniboss' | 'boss' | null;
+  events: LevelEvent[];
+}
+
+/** Level 3, 6, 9… velký boss, level 2, 5, 8… menší boss, ostatní končí velkou hordou. */
+export function bossFor(level: number): 'miniboss' | 'boss' | null {
+  if (level % 3 === 0) return 'boss';
+  if (level % 3 === 2) return 'miniboss';
+  return null;
+}
+
+export function environmentFor(level: number): EnvironmentId {
+  return ENVIRONMENTS[Math.floor((level - 1) / 3) % ENVIRONMENTS.length];
+}
+
+/** Odhad úrovně trvalých vylepšení. Cena roste exponenciálně, takže počet nákupů roste logaritmicky. */
+function expectedUpgrades(level: number): { damage: number; rate: number; squad: number } {
+  const g = Math.log(1 + (level - 1) / 2.5);
+  return { damage: 7.5 * g, rate: 5.5 * g, squad: 4 * g };
+}
+
+/** Podíl teoretické palebné síly, který musí hráč opravdu využít. */
+export function difficulty(level: number): number {
+  return 0.26 + 0.52 * (1 - Math.exp(-(level - 1) / 14));
+}
+
+function waveGroups(rng: Rng, level: number, budget: number, progress: number): { groups: { enemy: EnemyId; count: number }[]; hpScale: number } {
+  const unlocked = (['runner', 'armored', 'exploder', 'tank', 'mutant'] as EnemyId[]).filter(
+    (id) => level >= ENEMIES[id].fromLevel && budget > ENEMIES[id].hp * 3,
+  );
+  const mix = new Map<EnemyId, number>([['zombie', 1]]);
+  if (unlocked.length && rng.chance(0.35 + progress * 0.4)) {
+    const special = rng.pick(unlocked);
+    mix.set('zombie', special === 'runner' && rng.chance(0.4) ? 0 : 0.6);
+    mix.set(special, 0.4);
+    if (level >= 6 && progress > 0.5 && rng.chance(0.5)) mix.set(rng.pick(unlocked), 0.3);
+  }
+  let total = 0;
+  mix.forEach((w) => (total += w));
+
+  const cap = Math.round(46 + 70 * progress);
+  const groups: { enemy: EnemyId; count: number }[] = [];
+  let hp = 0;
+  mix.forEach((w, enemy) => {
+    if (w <= 0) return;
+    const wanted = (budget * w) / total / ENEMIES[enemy].hp;
+    const limit = enemy === 'tank' ? 5 : enemy === 'mutant' ? 3 : enemy === 'exploder' ? 14 : cap;
+    const count = Math.max(1, Math.min(limit, Math.round(wanted)));
+    groups.push({ enemy, count });
+    hp += count * ENEMIES[enemy].hp;
+  });
+  return { groups, hpScale: Math.max(0.6, budget / hp) };
+}
+
+/**
+ * Vygeneruje level s libovolným číslem. Generátor si během skládání vede odhad,
+ * jak silná bude četa, a podle něj dávkuje výdrž nepřátel, sudů a bran.
+ */
+export function createLevel(level: number): LevelConfig {
+  const rng = new Rng(level * 7919 + 17);
+  const diff = difficulty(level);
+  const duration = Math.min(52 + level * 3, 95);
+  const boss = bossFor(level);
+  const scrollSpeed = Math.min(5 + level * 0.06, 6.4);
+  const startTier = level < 4 ? 0 : level < 10 ? 1 : 2;
+  const events: LevelEvent[] = [];
+
+  const meta = expectedUpgrades(level);
+  let soldiers = 1 + meta.squad;
+  let tier = startTier;
+  let mods = (1 + 0.08 * meta.damage) * (1 + 0.05 * meta.rate);
+  const power = () => soldiers * weaponDps(WEAPON_ORDER[tier]) * mods;
+
+  let itemAt = 4.5;
+  let waveAt = -4;
+  let itemIndex = 0;
+  let multiplied = false;
+  let lastPower: PowerId | null = null;
+  const itemEnd = duration + (boss ? 32 : 4);
+
+  const addItem = (at: number) => {
+    const progress = Math.min(1, at / duration);
+    const gain = Math.round(2 + progress * 3 + Math.min(5, level * 0.25));
+    const slot = itemIndex++;
+    // Každá třetí věc na pravé straně je sud, zbytek jsou brány.
+    if (slot % 3 === 2) {
+      const canUpgrade = tier < WEAPON_ORDER.length - 1 && tier - startTier < 2 + Math.ceil(level / 5);
+      let reward: Reward;
+      if (at <= duration && canUpgrade && slot % 6 === 2) {
+        reward = { type: 'weapon', weapon: WEAPON_ORDER[tier + 1] };
+      } else {
+        const options = (['airstrike', 'freeze', 'shield', 'rage'] as PowerId[]).filter((p) => p !== lastPower);
+        lastPower = rng.pick(options);
+        reward = rng.chance(0.25) ? { type: 'soldiers', count: gain + 2 } : { type: 'power', power: lastPower };
+      }
+      events.push({ type: 'crate', at, hp: Math.round(power() * rng.range(1.0, 1.5)), reward });
+      if (reward.type === 'weapon') tier++;
+      if (reward.type === 'soldiers') soldiers += reward.count * 0.6;
+    } else {
+      const stepCost = Math.max(8, power() * 0.42);
+      const plus = (value: number): GateSpec => ({ kind: 'soldiers', value, step: 1, max: value + 5 });
+      const bonus = (): GateSpec => {
+        const r = rng.next();
+        if (r < 0.42) return { kind: 'damage', value: 10, step: 2, max: 30 };
+        if (r < 0.8) return { kind: 'rate', value: 8, step: 2, max: 24 };
+        if (r < 0.92) return { kind: 'pierce', value: 1, step: 0, max: 1 };
+        return { kind: 'multishot', value: 1, step: 0, max: 1 };
+      };
+      const r = rng.next();
+      let gates: GateSpec[];
+      if (slot < 2) {
+        gates = [plus(gain)];
+      } else if (!multiplied && progress > 0.45 && r < 0.35) {
+        multiplied = true;
+        gates = [{ kind: 'multiply', value: 2, step: 0, max: 2 }, { kind: 'soldiers', value: -(gain + 4), step: 1, max: 6 }];
+        soldiers *= 1.6;
+      } else if (r < 0.3) {
+        gates = [plus(gain)];
+      } else if (r < 0.62) {
+        gates = [plus(gain), bonus()];
+      } else if (r < 0.8) {
+        // Záporná brána: buď ji hráč včas přestřílí do plusu, nebo se jí vyhne.
+        gates = [{ kind: 'soldiers', value: -gain, step: 1, max: gain + 3 }];
+        soldiers -= gain * 0.5;
+      } else {
+        const bad: GateSpec = rng.chance(0.5)
+          ? { kind: 'rate', value: -15, step: 3, max: 9 }
+          : { kind: 'damage', value: -15, step: 3, max: 9 };
+        gates = [bonus(), bad];
+      }
+      if (gates.length === 2 && rng.chance(0.5)) gates.reverse();
+      events.push({ type: 'gates', at, gates, stepCost });
+      if (gates.some((g) => g.kind === 'soldiers' && g.value > 0)) soldiers += gain * 0.75;
+      else mods *= 1.07;
+    }
+    soldiers = Math.max(1, Math.min(MAX_SOLDIERS * 0.8, soldiers));
+  };
+
+  const addWave = (at: number, strength: number) => {
+    const progress = Math.max(0, Math.min(1, at / duration));
+    // Rozjezd je mírný, tlak roste ke konci levelu.
+    const ramp = Math.min(1, 0.45 + Math.max(0, at) / 22) * (0.6 + 0.9 * progress);
+    const budget = Math.max(90, power() * 6 * diff * strength * ramp);
+    const { groups, hpScale } = waveGroups(rng, level, budget, progress);
+    const roll = rng.next();
+    const lane = level >= 4 && progress > 0.3 && roll < 0.14 ? 'both' : level >= 6 && progress > 0.4 && roll < 0.24 ? 'right' : 'left';
+    events.push({ type: 'wave', at, groups, hpScale, lane });
+  };
+
+  while (itemAt < itemEnd || waveAt < duration) {
+    // Vlna se objeví zhruba 10 s před střetem, proto ji poměřujeme s dřívější silou čety.
+    if (itemAt < waveAt + 8 || waveAt >= duration) {
+      if (itemAt < itemEnd) addItem(itemAt);
+      itemAt += rng.range(4.6, 5.8);
+    } else {
+      addWave(waveAt, rng.range(0.85, 1.2));
+      waveAt += rng.range(4.6, 6.2);
+    }
+    if (itemAt >= itemEnd && waveAt >= duration) break;
+  }
+
+  if (boss) {
+    const env = Math.floor((level - 1) / 3) % ENVIRONMENTS.length;
+    events.push({
+      type: 'boss',
+      at: duration + 3,
+      enemy: boss,
+      hp: Math.round(power() * (boss === 'boss' ? 26 : 15) * (diff * 0.8 + 0.12)),
+      name: boss === 'boss' ? BOSS_NAMES[env] : ENEMIES.miniboss.name,
+      minionHpScale: Math.max(1, (power() * 1.6 * diff) / (10 * ENEMIES.runner.hp)),
+    });
+  } else {
+    addWave(duration + 1, 1.5);
+    addWave(duration + 3, 1.5);
+  }
+
+  events.sort((a, b) => a.at - b.at);
+  return { id: level, environment: environmentFor(level), scrollSpeed, duration, startWeapon: WEAPON_ORDER[startTier], boss, events };
+}
