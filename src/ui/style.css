@@ -80,8 +80,9 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 
 .boss { margin: 12px auto 0; width: min(92%, 460px); color: #fff; text-align: center; }
 .boss b { display: block; font: 400 23px/1.1 var(--display); -webkit-text-stroke: 5px var(--ink); paint-order: stroke fill; margin-bottom: 4px; }
-.boss .bar { height: 20px; }
+.boss .bar { height: 20px; position: relative; }
 .boss .bar > i { background: var(--red); transition: width 0.12s linear; }
+.boss .bar > .ice { position: absolute; left: 3px; top: 3px; height: 14px; max-width: calc(100% - 6px); background: #8fe0ff; }
 
 .status { position: absolute; left: 0; bottom: 0; display: flex; flex-direction: column; gap: 7px; align-items: flex-start; }
 .power { display: flex; align-items: center; gap: 8px; color: #fff; font: 400 17px/1 var(--display); background: var(--c); padding: 8px 12px; border-radius: 11px; }

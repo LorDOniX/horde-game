@@ -1,11 +1,26 @@
+import { ROAD_HALF } from './config';
 import type { Simulation } from './Simulation';
+
+/** Nejbližší místo na silnici, kde četu nic nezasáhne; null = teď nic nehrozí. */
+function dodgeTarget(sim: Simulation): number | null {
+  const danger = sim.hazards.filter((h) => (h.kind === 'poison' ? h.z > -7 && h.z < 3 : h.left > 0 && h.left < 1.3));
+  if (!danger.length) return null;
+  const limit = Math.max(0.4, ROAD_HALF - 0.35 - sim.halfWidth);
+  const overlap = (x: number) => danger.reduce((sum, h) => sum + Math.max(0, h.size + sim.halfWidth + 0.25 - Math.abs(h.x - x)), 0);
+  if (overlap(sim.x) === 0) return overlap(sim.targetX) === 0 ? null : sim.x;
+  let best = sim.x;
+  let bestCost = Infinity;
+  for (let x = -limit; x <= limit; x += 0.3) {
+    const cost = overlap(x) * 10 + Math.abs(x - sim.x);
+    if (cost < bestCost) [best, bestCost] = [x, cost];
+  }
+  return best;
+}
 
 /** Jednoduchý hráč: hraje ukázku v menu a v testech hlídá, že jde levely projít. */
 export function botTarget(sim: Simulation): number {
-  // 1. Uhnout ráně bosse.
-  for (const slam of sim.slams) {
-    if (slam.left < 1.1 && Math.abs(slam.x - sim.x) < slam.radius + sim.halfWidth) return slam.x > 0 ? slam.x - 5.5 : slam.x + 5.5;
-  }
+  const dodge = dodgeTarget(sim);
+  if (dodge !== null) return dodge;
   const arrival = (z: number) => -z / sim.level.scrollSpeed;
 
   let threat = null as { x: number; z: number } | null;

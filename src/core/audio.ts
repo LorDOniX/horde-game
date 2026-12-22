@@ -150,7 +150,12 @@ export class GameAudio {
         this.chord([392, 523, 659, 784], 0.05, 0.2);
         if (e.reward.type === 'power') this.play(e.reward.power === 'airstrike' ? 'boss' : 'power', 0.6);
       } else if (e.t === 'crush') this.play('crate', 0.8, 0.8);
-      else if (e.t === 'slam') this.play('slam', 0.8, 0.8);
+      else if (e.t === 'strike') {
+        if (e.kind === 'beam') this.play('shot-laser', 0.6, 0.6);
+        else if (e.kind === 'poison') this.play('kill', 0.5, 0.6);
+        else this.play('slam', 0.8, e.kind === 'ice' ? 1.3 : 0.8);
+      } else if (e.t === 'skill') this.play(e.skill === 'shield' ? 'power' : 'boss', 0.55, 1.2);
+      else if (e.t === 'shieldBroken') this.play('step', 0.9, 0.7);
       else if (e.t === 'boss') this.play('boss', 0.9, 0.7);
       else if (e.t === 'summon') this.play('boss', 0.4, 1.1);
       else if (e.t === 'end') this.chord(e.won ? [523, 659, 784, 1047, 1319] : [330, 294, 247, 196], e.won ? 0.11 : 0.18, 0.24);

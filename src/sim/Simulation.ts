@@ -13,6 +13,7 @@ import {
   SOLDIER_SPACING,
   SPAWN_Z,
   WEAPONS,
+  type BossSkill,
   type EnemyId,
   type GateKind,
   type PowerId,
@@ -42,8 +43,22 @@ export interface Boss extends Enemy {
   type: 'miniboss' | 'boss';
   name: string;
   minionHpScale: number;
-  mode: 'enter' | 'hold' | 'charge';
+  /** 'rush' je závěrečný pochod na četu, když souboj trvá moc dlouho. */
+  mode: 'enter' | 'hold' | 'rush';
   attackIn: number;
+  skills: BossSkill[];
+  skillIn: number;
+  skillIndex: number;
+  /** Čas posledního útoku, pro animaci. */
+  attackedAt: number;
+  /** Ledový štít pohlcuje poškození, dokud ho hráč nerozstřílí. */
+  shield: number;
+  maxShield: number;
+  shieldLeft: number;
+  /** Výpad: míření, úprk k četě a návrat na místo. */
+  dash: { phase: 'aim' | 'out' | 'back'; left: number; x: number; homeZ: number } | null;
+  beams: number;
+  beamIn: number;
   summonIn: number;
   age: number;
 }
@@ -87,14 +102,25 @@ export interface Crate {
   hitAt: number;
 }
 
-export interface Slam {
+export type HazardKind = 'rock' | 'ice' | 'charge' | 'quake' | 'beam' | 'poison';
+
+/** Ohlášený zásah do silnice: kruh, nebo pruh přes celou její délku. */
+export interface Hazard {
   id: number;
+  kind: HazardKind;
+  shape: 'circle' | 'strip';
   x: number;
   z: number;
-  radius: number;
-  /** Zbývá do dopadu. */
+  /** Poloměr kruhu nebo polovina šířky pruhu. */
+  size: number;
+  /** Zbývá do zásahu. */
   left: number;
   total: number;
+  /** Jak dlouho zásah ještě zůstane na silnici (jed, dosvit paprsku). */
+  linger: number;
+  /** Největší podíl čety, který smí jeden zásah vzít. */
+  cap: number;
+  tick: number;
 }
 
 export type SimEvent =
@@ -110,7 +136,9 @@ export type SimEvent =
   | { t: 'crush'; x: number; z: number }
   | { t: 'boss'; name: string }
   | { t: 'summon' }
-  | { t: 'slam'; x: number; z: number; radius: number }
+  | { t: 'skill'; skill: BossSkill }
+  | { t: 'shieldBroken'; x: number; z: number }
+  | { t: 'strike'; kind: HazardKind; shape: 'circle' | 'strip'; x: number; z: number; size: number }
   | { t: 'finalWave' }
   | { t: 'end'; won: boolean };
 
@@ -146,7 +174,7 @@ export class Simulation {
   bullets: Bullet[] = [];
   gates: Gate[] = [];
   crates: Crate[] = [];
-  slams: Slam[] = [];
+  hazards: Hazard[] = [];
   events: SimEvent[] = [];
 
   private readonly rng: Rng;
@@ -220,7 +248,7 @@ export class Simulation {
     this.moveItems(dt);
     this.moveEnemies(dt);
     this.updateBoss(dt);
-    this.updateSlams(dt);
+    this.updateHazards(dt);
     this.buildGrid();
     this.fire(dt);
     this.moveBullets(dt);
@@ -252,7 +280,9 @@ export class Simulation {
           this.boss = {
             ...this.makeEnemy(event.enemy, LEFT_LANE_X * 0.6, SPAWN_Z, 1),
             type: event.enemy, hp: event.hp, maxHp: event.hp, name: event.name, minionHpScale: event.minionHpScale,
-            mode: 'enter', attackIn: 2.5, summonIn: 5, age: 0,
+            mode: 'enter', attackIn: 2.2, summonIn: 5.5, age: 0,
+            skills: event.skills, skillIn: 4.2, skillIndex: 0, attackedAt: -9,
+            shield: 0, maxShield: 0, shieldLeft: 0, dash: null, beams: 0, beamIn: 0,
           };
           this.events.push({ t: 'boss', name: event.name });
           break;
@@ -399,57 +429,187 @@ export class Simulation {
       if (boss.z >= -19) boss.mode = 'hold';
       return;
     }
-    if (boss.mode === 'hold') {
-      boss.x += (Math.sin(boss.age * 0.55) * 3.4 - 1 - boss.x) * Math.min(1, dt * 0.9) * frozen;
-      boss.z += 0.12 * dt * frozen;
-      if (boss.age > (big ? 48 : 40)) boss.mode = 'charge';
-    } else {
+    if (boss.mode === 'rush') {
       boss.z += 2.4 * dt * frozen;
       boss.x += Math.max(-2 * dt, Math.min(2 * dt, this.x - boss.x)) * frozen;
       if (boss.z > -boss.radius) this.loseSoldiers(MAX_SOLDIERS, this.x, 0, true);
       return;
     }
 
-    boss.attackIn -= dt * frozen;
-    if (boss.attackIn <= 0) {
-      boss.attackIn = big ? 3.2 : 3.8;
-      const hits = big && boss.hp < boss.maxHp * 0.5 ? 2 : 1;
-      for (let i = 0; i < hits; i++) {
-        const x = Math.max(-4.8, Math.min(4.8, i === 0 ? this.x : this.x + (this.x > 0 ? -4 : 4)));
-        const total = 1.35 + i * 0.25;
-        this.slams.push({ id: this.ids++, x, z: 0.8, radius: big ? 2.1 : 1.8, left: total, total });
+    if (boss.dash) this.moveDash(boss, dt * frozen);
+    else {
+      boss.x += (Math.sin(boss.age * 0.55) * 3.4 - 1 - boss.x) * Math.min(1, dt * 0.9) * frozen;
+      boss.z += 0.12 * dt * frozen;
+      if (boss.age > (big ? 52 : 42)) {
+        boss.mode = 'rush';
+        return;
       }
     }
+
+    if (boss.shield > 0) {
+      boss.shieldLeft -= dt * frozen;
+      if (boss.shieldLeft <= 0) {
+        // Nerozstřelený štít se rozletí do ledových střepů.
+        boss.shield = 0;
+        for (let i = -1; i <= 1; i++) this.addHazard({ kind: 'ice', shape: 'circle', x: this.clampX(this.x + i * 3.1), z: 0.7, size: 1.6, total: 1.3 + Math.abs(i) * 0.2, cap: 0.2 });
+      }
+    }
+    if (boss.beams > 0) {
+      boss.beamIn -= dt * frozen;
+      if (boss.beamIn <= 0) {
+        boss.beams--;
+        boss.beamIn = 0.62;
+        boss.attackedAt = this.time;
+        this.addHazard({ kind: 'beam', shape: 'strip', x: this.clampX(this.x), z: 0, size: 0.95, total: 1.05, linger: 0.3, cap: 0.16 });
+      }
+    }
+
+    boss.skillIn -= dt * frozen;
+    if (boss.skills.length && boss.skillIn <= 0 && !boss.dash && boss.beams === 0) {
+      boss.skillIn = big ? 8.5 : 11;
+      boss.attackIn = Math.max(boss.attackIn, 3.6);
+      this.useSkill(boss, boss.skills[boss.skillIndex++ % boss.skills.length], big);
+    }
+
+    boss.attackIn -= dt * frozen;
+    if (boss.attackIn <= 0 && !boss.dash) {
+      boss.attackIn = big ? 3.4 : 3.8;
+      boss.attackedAt = this.time;
+      const hits = big && boss.hp < boss.maxHp * 0.5 ? 2 : 1;
+      for (let i = 0; i < hits; i++) {
+        const x = i === 0 ? this.x : this.x + (this.x > 0 ? -4 : 4);
+        this.addHazard({ kind: 'rock', shape: 'circle', x: this.clampX(x), z: 0.8, size: big ? 2.1 : 1.8, total: 1.35 + i * 0.25, cap: 0.34 });
+      }
+    }
+
     boss.summonIn -= dt * frozen;
     if (boss.summonIn <= 0) {
-      boss.summonIn = big ? 7.5 : 9;
-      const count = big ? 12 : 8;
-      for (let i = 0; i < count && this.enemies.length < MAX_ENEMIES; i++) {
-        const type: EnemyId = i % 4 === 0 ? 'zombie' : 'runner';
-        const e = this.makeEnemy(type, boss.x + this.rng.range(-2.4, 2.4), boss.z - 5 - this.rng.range(0, 4), boss.minionHpScale);
-        e.speed = Math.min(e.speed, 1.5);
-        this.enemies.push(e);
-      }
+      boss.summonIn = big ? 8 : 9;
+      this.summon(boss, big ? 11 : 8, 2.4, 1.5);
       this.events.push({ t: 'summon' });
     }
   }
 
-  private updateSlams(dt: number): void {
-    for (const slam of this.slams) {
-      slam.left -= dt;
-      if (slam.left > 0) continue;
-      this.events.push({ t: 'slam', x: slam.x, z: slam.z, radius: slam.radius });
-      const p = { x: 0, z: 0 };
-      let hit = 0;
-      for (let i = 0; i < this.soldiers; i++) {
-        this.slot(i, p);
-        if (Math.hypot(p.x + this.x - slam.x, p.z - slam.z) < slam.radius) hit++;
+  private clampX(x: number): number {
+    return Math.max(-4.8, Math.min(4.8, x));
+  }
+
+  private summon(boss: Boss, count: number, spread: number, maxSpeed: number): void {
+    for (let i = 0; i < count && this.enemies.length < MAX_ENEMIES; i++) {
+      const type: EnemyId = i % 4 === 0 ? 'zombie' : 'runner';
+      const e = this.makeEnemy(type, boss.x + this.rng.range(-spread, spread), boss.z - 5 - this.rng.range(0, 4), boss.minionHpScale);
+      e.x = Math.max(-ROAD_HALF + 0.4, Math.min(ROAD_HALF - 0.4, e.x));
+      e.speed = Math.min(e.speed, maxSpeed);
+      this.enemies.push(e);
+    }
+  }
+
+  private useSkill(boss: Boss, skill: BossSkill, big: boolean): void {
+    boss.attackedAt = this.time;
+    this.events.push({ t: 'skill', skill });
+    switch (skill) {
+      case 'swarm':
+        this.summon(boss, big ? 24 : 14, 6, 2.2);
+        break;
+      case 'charge': {
+        const x = this.clampX(this.x);
+        boss.dash = { phase: 'aim', left: 1.05, x, homeZ: boss.z };
+        this.addHazard({ kind: 'charge', shape: 'strip', x, z: 0, size: boss.radius + 0.15, total: 1.4, cap: 0.38 });
+        break;
       }
-      // Velká četa přijde nejvýš o třetinu, aby jedna rána nerozhodla celý level.
-      if (hit) this.loseSoldiers(Math.min(hit, Math.max(3, Math.ceil(this.soldiers * 0.34))), slam.x, slam.z);
+      case 'quake': {
+        // Bezpečná mezera je vždy o kus širší než četa a nikdy ne přímo pod ní.
+        const gap = this.halfWidth + 1;
+        const limit = ROAD_HALF - gap;
+        let x = this.rng.range(-limit, limit);
+        if (Math.abs(x - this.x) < 2) x = this.x > 0 ? Math.max(-limit, this.x - 3.5) : Math.min(limit, this.x + 3.5);
+        const edge = ROAD_HALF + 0.4;
+        for (const [from, to] of [[-edge, x - gap], [x + gap, edge]]) {
+          if (to - from > 0.3) this.addHazard({ kind: 'quake', shape: 'strip', x: (from + to) / 2, z: 0, size: (to - from) / 2, total: 1.9, cap: 0.3 });
+        }
+        break;
+      }
+      case 'shield':
+        boss.shield = boss.maxShield = boss.maxHp * 0.09;
+        boss.shieldLeft = 6;
+        break;
+      case 'beams':
+        boss.beams = big ? 5 : 3;
+        boss.beamIn = 0.3;
+        break;
+      case 'poison': {
+        // Louže dopadnou před četu a silnice je přiveze; volná strana se střídá.
+        const first = this.x > 0 ? 1 : -1;
+        for (let row = 0; row < 3; row++) {
+          const side = row % 2 ? -first : first;
+          for (const x of [1.55, 4.55]) {
+            this.addHazard({ kind: 'poison', shape: 'circle', x: x * side, z: -9 - row * 8.5, size: 1.65, total: 0.7 + row * 0.15, linger: 9, cap: 0.07 });
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  private moveDash(boss: Boss, dt: number): void {
+    const d = boss.dash!;
+    d.left -= dt;
+    if (d.phase === 'aim') {
+      boss.x += (d.x - boss.x) * Math.min(1, dt * 6);
+      if (d.left <= 0) boss.dash = { ...d, phase: 'out', left: 0.42 };
+    } else if (d.phase === 'out') {
+      boss.x += (d.x - boss.x) * Math.min(1, dt * 12);
+      boss.z += ((2 - d.homeZ) / 0.42) * dt;
+      if (d.left <= 0) boss.dash = { ...d, phase: 'back', left: 1.6 };
+    } else {
+      boss.z = Math.max(d.homeZ, boss.z - ((2 - d.homeZ) / 1.5) * dt);
+      if (d.left <= 0 || boss.z <= d.homeZ) {
+        boss.z = d.homeZ;
+        boss.dash = null;
+      }
+    }
+  }
+
+  private addHazard(h: Omit<Hazard, 'id' | 'left' | 'linger' | 'tick'> & { linger?: number }): void {
+    this.hazards.push({ linger: 0, ...h, id: this.ids++, left: h.total, tick: 0 });
+  }
+
+  /** Kolik vojáků stojí v zásahu. */
+  private caught(h: Hazard): number {
+    const p = { x: 0, z: 0 };
+    let hit = 0;
+    for (let i = 0; i < this.soldiers; i++) {
+      this.slot(i, p);
+      const dx = p.x + this.x - h.x;
+      if (h.shape === 'strip' ? Math.abs(dx) < h.size : Math.hypot(dx, p.z - h.z) < h.size) hit++;
+    }
+    return hit;
+  }
+
+  private updateHazards(dt: number): void {
+    for (const h of this.hazards) {
+      const waiting = h.left > 0;
+      h.left -= dt;
+      if (h.kind === 'poison') h.z += this.level.scrollSpeed * dt;
+      if (h.left > 0) continue;
+      if (waiting) {
+        this.events.push({ t: 'strike', kind: h.kind, shape: h.shape, x: h.x, z: h.z, size: h.size });
+        if (h.kind === 'poison') continue;
+      } else {
+        h.linger -= dt;
+        if (h.kind !== 'poison') continue;
+        h.tick -= dt;
+        if (h.tick > 0) continue;
+      }
+      const hit = this.caught(h);
+      // Velká četa přijde jen o část, aby jedna rána nerozhodla celý level.
+      if (hit) {
+        h.tick = 0.3;
+        this.loseSoldiers(Math.min(hit, Math.max(h.kind === 'poison' ? 1 : 3, Math.ceil(this.soldiers * h.cap))), h.shape === 'strip' ? this.x : h.x, Math.max(0, h.z));
+      }
       if (this.state !== 'running') return;
     }
-    this.slams = this.slams.filter((s) => s.left > 0);
+    this.hazards = this.hazards.filter((h) => h.left > 0 || (h.linger > 0 && h.z < DESPAWN_Z));
   }
 
   // ---------- Střelba ----------
@@ -613,8 +773,18 @@ export class Simulation {
   }
 
   private damage(e: Enemy, amount: number, bullet: Bullet | null): void {
-    e.hp -= amount;
     e.hitAt = this.time;
+    const boss = e === this.boss ? this.boss : null;
+    if (boss && boss.shield > 0) {
+      boss.shield -= amount;
+      if (boss.shield <= 0) {
+        boss.shield = 0;
+        this.events.push({ t: 'shieldBroken', x: boss.x, z: boss.z });
+      }
+      if (bullet) this.events.push({ t: 'hit', x: bullet.x, z: e.z + e.radius * 0.7, big: true });
+      return;
+    }
+    e.hp -= amount;
     if (bullet) this.events.push({ t: 'hit', x: bullet.x, z: e.z + e.radius * 0.7, big: e.radius > 0.7 });
     if (e.hp <= 0) this.kill(e, true);
   }
@@ -636,7 +806,7 @@ export class Simulation {
     this.enemies.length = write;
     if (this.boss && this.boss.hp <= 0) {
       this.boss = null;
-      this.slams = [];
+      this.hazards = [];
       // S bossem padne i zbytek jeho hordy.
       for (const e of this.enemies) this.kill(e, true);
       this.enemies.length = 0;

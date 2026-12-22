@@ -78,6 +78,22 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
 
 export const BOSS_NAMES = ['Kolos z mostu', 'Městský požírač', 'Písečný titán', 'Mrazivý obr', 'Vládce prázdnoty', 'Pán džungle'];
 
+/** Zvláštní útok, který má každý boss navíc k házení balvanů. */
+export type BossSkill = 'swarm' | 'charge' | 'quake' | 'shield' | 'beams' | 'poison';
+
+/** Velký boss podle prostředí, stejné pořadí jako BOSS_NAMES. */
+export const BOSS_SKILLS: BossSkill[] = ['swarm', 'charge', 'quake', 'shield', 'beams', 'poison'];
+
+/** Pokyn, který se hráči ukáže, když boss útok spustí. */
+export const SKILL_HINTS: Record<BossSkill, string> = {
+  swarm: 'Přivolal hordu!',
+  charge: 'Výpad, uhni!',
+  quake: 'Běž do mezery!',
+  shield: 'Rozstřel štít!',
+  beams: 'Nestůj na místě!',
+  poison: 'Vyhni se jedu!',
+};
+
 export type GateKind = 'soldiers' | 'multiply' | 'damage' | 'rate' | 'pierce' | 'multishot';
 export type PowerId = 'airstrike' | 'freeze' | 'shield' | 'rage';
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ENEMIES, MAX_ENEMIES, MAX_SOLDIERS, ROAD_HALF, type EnemyId, type WeaponId } from '../sim/config';
 import { ENVIRONMENTS, type EnvironmentId } from '../sim/levels';
-import type { SimEvent, Simulation } from '../sim/Simulation';
+import type { Hazard, HazardKind, SimEvent, Simulation } from '../sim/Simulation';
 import { loadGltf, type Assets } from './assets';
 import { Environment } from './environment';
 import { CrateView, GateView } from './items';
@@ -28,6 +28,22 @@ const GORE: Record<MobId, number[]> = {
   tank: [0xd98a55, 0x57b07d],
   mutant: [0xa45cf2, 0xe9d8ff],
 };
+
+const HAZARD_COLOR: Record<HazardKind, number> = { rock: 0xff2d2d, charge: 0xff2d2d, quake: 0xff7a1f, beam: 0xd23cff, ice: 0x35b4f5, poison: 0x7ddc1f };
+
+/** Zóna na silnici: obrys, výplň narůstající do zásahu a případně letící balvan. */
+interface HazardView {
+  circle: THREE.Group;
+  strip: THREE.Group;
+  materials: { edge: THREE.MeshBasicMaterial; fill: THREE.MeshBasicMaterial };
+  circleFill: THREE.Mesh;
+  stripFill: THREE.Mesh;
+  edges: THREE.Mesh[];
+  rock: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+}
+
+const STRIP_FROM = -24;
+const STRIP_TO = 8;
 
 /** Základní zvětšení modelů: postavy od Kenneyho mají výšku kolem 0,7. */
 const UNIT = 1.42;
@@ -65,7 +81,9 @@ export class View {
   private readonly miniboss: Crowd;
   private readonly bullets: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private readonly blobs: THREE.InstancedMesh;
-  private readonly slams: { ring: THREE.Mesh; fill: THREE.Mesh; rock: THREE.Mesh }[] = [];
+  private readonly hazards: HazardView[] = [];
+  private readonly beam: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private readonly bossShield: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly rings: Ring[] = [];
   private readonly shield: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private barrel: THREE.Object3D = new THREE.Group();
@@ -144,23 +162,15 @@ export class View {
     this.blobs.visible = false;
     this.scene.add(this.blobs);
 
-    for (let i = 0; i < 4; i++) {
-      const flat = (inner: number, opacity: number, order: number) => {
-        const m = new THREE.Mesh(
-          inner ? new THREE.RingGeometry(inner, 1, 48).rotateX(-Math.PI / 2) : new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2),
-          new THREE.MeshBasicMaterial({ color: 0xff2d2d, transparent: true, opacity, depthWrite: false, toneMapped: false }),
-        );
-        m.renderOrder = order;
-        m.visible = false;
-        this.scene.add(m);
-        return m;
-      };
-      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0x6d6288, flatShading: true }));
-      rock.castShadow = true;
-      rock.visible = false;
-      this.scene.add(rock);
-      this.slams.push({ ring: flat(0.88, 0.95, 2), fill: flat(0, 0.35, 1), rock });
-    }
+    this.beam = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
+      new THREE.MeshBasicMaterial({ color: 0xf3b8ff, transparent: true, opacity: 0.75, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending }),
+      8,
+    );
+    this.beam.frustumCulled = false;
+    this.beam.renderOrder = 6;
+    this.beam.count = 0;
+    this.scene.add(this.beam);
 
     for (let i = 0; i < 14; i++) {
       const mesh = new THREE.Mesh(
@@ -173,18 +183,48 @@ export class View {
       this.rings.push({ mesh, age: 1, life: 1, radius: 1 });
     }
 
-    this.shield = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2),
-      new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        uniforms: { uAlpha: { value: 0 } },
-        vertexShader: 'varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
-        fragmentShader: 'uniform float uAlpha; varying vec3 vN; varying vec3 vV; void main(){ float r = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.0); gl_FragColor = vec4(0.35, 0.68, 1.0, (0.13 + r * 0.8) * uAlpha); }',
-      }),
-    );
-    this.shield.renderOrder = 7;
-    this.scene.add(this.shield);
+    const dome = (color: string) => {
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(1, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2),
+        new THREE.ShaderMaterial({
+          transparent: true,
+          depthWrite: false,
+          uniforms: { uAlpha: { value: 0 }, uColor: { value: new THREE.Color(color).convertLinearToSRGB() } },
+          vertexShader: 'varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+          fragmentShader: 'uniform float uAlpha; uniform vec3 uColor; varying vec3 vN; varying vec3 vV; void main(){ float r = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.0); gl_FragColor = vec4(uColor, (0.13 + r * 0.8) * uAlpha); }',
+        }),
+      );
+      mesh.renderOrder = 7;
+      mesh.visible = false;
+      this.scene.add(mesh);
+      return mesh;
+    };
+    this.shield = dome('#59adff');
+    this.bossShield = dome('#a8ecff');
+  }
+
+  private hazardView(index: number): HazardView {
+    let view = this.hazards[index];
+    if (view) return view;
+    const material = (opacity: number) => new THREE.MeshBasicMaterial({ transparent: true, opacity, depthWrite: false, toneMapped: false });
+    const materials = { edge: material(0.95), fill: material(0.35) };
+    const flat = (geometry: THREE.BufferGeometry, m: THREE.Material, order: number) => {
+      const mesh = new THREE.Mesh(geometry.rotateX(-Math.PI / 2), m);
+      mesh.renderOrder = order;
+      return mesh;
+    };
+    const circle = new THREE.Group();
+    const circleFill = flat(new THREE.CircleGeometry(1, 40), materials.fill, 1);
+    circle.add(circleFill, flat(new THREE.RingGeometry(0.88, 1, 48), materials.edge, 2));
+    const strip = new THREE.Group();
+    const stripFill = flat(new THREE.PlaneGeometry(1, STRIP_TO - STRIP_FROM), materials.fill, 1);
+    const edges = [0, 1].map(() => flat(new THREE.PlaneGeometry(0.16, STRIP_TO - STRIP_FROM), materials.edge, 2));
+    strip.add(stripFill, ...edges);
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ flatShading: true }));
+    rock.castShadow = true;
+    this.scene.add(circle, strip, rock);
+    view = this.hazards[index] = { circle, strip, materials, circleFill, stripFill, edges, rock };
+    return view;
   }
 
   async init(barrelPath: string, barrelScale: number): Promise<void> {
@@ -317,10 +357,16 @@ export class View {
           this.shake = 0.5;
           this.particles.burst(e.x, 0.7, e.z, 22, { color: [0xe08a4e, 0xb85c3a], speed: 6, size: 0.32, life: 0.7, gravity: 14 });
           break;
-        case 'slam':
-          this.shake = 0.75;
-          this.ring(e.x, e.z, e.radius * 1.7, 0xffc27a, 0.45);
-          this.particles.burst(e.x, 0.3, e.z, 34, { color: [0x8a7fa8, 0x5f567d, 0xd9d2ea], speed: 7.5, size: 0.38, life: 0.8, gravity: 13, up: 1.1 });
+        case 'strike':
+          this.onStrike(e.kind, e.shape, e.x, e.z, e.size);
+          break;
+        case 'skill':
+          this.shake = Math.max(this.shake, 0.4);
+          if (sim.boss) this.ring(sim.boss.x, sim.boss.z, 5, e.skill === 'poison' ? HAZARD_COLOR.poison : e.skill === 'shield' ? 0xa8ecff : 0xffd36b, 0.5);
+          break;
+        case 'shieldBroken':
+          this.shake = Math.max(this.shake, 0.4);
+          this.particles.burst(e.x, 2.4, e.z, 40, { color: [0xa8ecff, 0xffffff, 0x5cc4f2], speed: 9, size: 0.4, life: 0.8, gravity: 12, up: 1 });
           break;
         case 'boss':
           this.shake = 0.6;
@@ -343,6 +389,21 @@ export class View {
     const big = ENEMIES[type].scale > 1.5;
     this.particles.burst(x, 0.7, z, big ? 20 : 6, { color: GORE[type], speed: big ? 6 : 4, size: big ? 0.34 : 0.22, life: 0.5, gravity: 12 });
     if (big) this.shake = Math.max(this.shake, 0.3);
+  }
+
+  private onStrike(kind: HazardKind, shape: 'circle' | 'strip', x: number, z: number, size: number): void {
+    const dust = { rock: [0x8a7fa8, 0x5f567d, 0xd9d2ea], ice: [0xa8ecff, 0xffffff, 0x5cc4f2], charge: [0xd9d2ea, 0x8a7fa8], quake: [0xffb067, 0xc9722f, 0x6b5a72], beam: [0xf3b8ff, 0xd23cff], poison: [0xb5f04a, 0x5fae1c] }[kind];
+    this.shake = Math.max(this.shake, kind === 'beam' ? 0.3 : kind === 'poison' ? 0.2 : 0.75);
+    if (shape === 'circle') {
+      if (kind !== 'poison') this.ring(x, z, size * 1.7, kind === 'ice' ? 0xa8ecff : 0xffc27a, 0.45);
+      this.particles.burst(x, 0.3, z, kind === 'poison' ? 14 : 30, { color: dust, speed: kind === 'poison' ? 4 : 7.5, size: 0.38, life: 0.7, gravity: 13, up: 1.1 });
+      return;
+    }
+    const steps = kind === 'beam' ? 7 : 12;
+    for (let i = 0; i < steps; i++) {
+      const along = 4 - (i / steps) * 20;
+      this.particles.burst(x + (Math.random() - 0.5) * size * 1.6, 0.2, along, Math.ceil(2 + size), { color: dust, speed: 5, size: 0.42, life: 0.6, gravity: kind === 'beam' ? 0 : 13, up: 1.5, glow: kind === 'beam' });
+    }
   }
 
   private explosion(x: number, z: number, radius: number): void {
@@ -386,7 +447,7 @@ export class View {
     this.drawEnemies(sim, dt, speed);
     this.drawBullets(sim);
     this.drawItems(sim);
-    this.drawSlams(sim);
+    this.drawHazards(sim);
     this.drawBlobs(sim);
 
     for (const r of this.rings) {
@@ -487,12 +548,15 @@ export class View {
     if (boss) {
       const crowd = boss.type === 'boss' ? this.bossCrowd(sim) : this.miniboss;
       const flash = Math.max(0, 1 - (sim.time - boss.hitAt) / 0.08) * 0.4;
-      const attacking = sim.slams.some((s) => s.left > s.total - 0.75);
-      const enraged = boss.mode === 'charge';
+      const attack = sim.time - boss.attackedAt;
+      const attacking = attack < 0.75 && boss.dash?.phase !== 'out';
+      const enraged = boss.mode === 'rush' || !!boss.dash;
+      // Před výpadem se boss přikrčí a zatřese.
+      const tremble = boss.dash?.phase === 'aim' ? Math.sin(this.time * 55) * 0.12 : 0;
       crowd.add(
-        boss.x, 0, boss.z, Math.atan2(sim.x - boss.x, 18) * 0.8, UNIT * ENEMIES[boss.type].scale,
-        attacking ? 'attack' : 'run', attacking ? sim.slams[sim.slams.length - 1].total - sim.slams[sim.slams.length - 1].left : this.time * (enraged ? 1.6 : 0.75),
-        flash + (enraged ? 0.15 : 0), frozen ? 0x8fd4ff : enraged ? 0xff9a8a : 0xffffff,
+        boss.x + tremble, 0, boss.z, Math.atan2(sim.x - boss.x, 18) * 0.8, UNIT * ENEMIES[boss.type].scale,
+        attacking ? 'attack' : 'run', attacking ? attack : this.time * (enraged ? 1.8 : 0.75),
+        flash + (enraged ? 0.15 : 0), frozen || boss.shield > 0 ? 0x8fd4ff : enraged ? 0xff9a8a : 0xffffff,
       );
     } else if (this.bossDying) {
       const b = this.bossDying;
@@ -502,6 +566,15 @@ export class View {
       else this.bossDying = null;
     }
     for (const c of [...this.bosses, this.miniboss]) c.end();
+
+    this.bossShield.visible = !!boss && boss.shield > 0;
+    if (boss && boss.shield > 0) {
+      const r = boss.radius * 1.75;
+      const hit = Math.max(0, 1 - (sim.time - boss.hitAt) / 0.1);
+      this.bossShield.position.set(boss.x, 0, boss.z);
+      this.bossShield.scale.set(r, r * 1.9, r);
+      this.bossShield.material.uniforms.uAlpha.value = 0.75 + hit * 0.5;
+    }
   }
 
   private drawBullets(sim: Simulation): void {
@@ -555,25 +628,54 @@ export class View {
     }
   }
 
-  private drawSlams(sim: Simulation): void {
-    this.slams.forEach((view, i) => {
-      const slam = sim.slams[i];
-      const on = !!slam && sim.state === 'running';
-      view.ring.visible = view.fill.visible = view.rock.visible = on;
-      if (!on) return;
-      const t = 1 - slam.left / slam.total;
-      view.ring.position.set(slam.x, 0.07, slam.z);
-      view.ring.scale.setScalar(slam.radius);
-      view.fill.position.set(slam.x, 0.06, slam.z);
-      view.fill.scale.setScalar(slam.radius * t);
-      // Balvan letí obloukem od bosse.
+  private drawHazards(sim: Simulation): void {
+    const list = sim.state === 'running' ? sim.hazards : [];
+    let beams = 0;
+    for (let i = 0; i < Math.max(list.length, this.hazards.length); i++) {
+      const view = this.hazardView(i);
+      const h: Hazard | undefined = list[i];
+      view.circle.visible = h?.shape === 'circle';
+      view.strip.visible = h?.shape === 'strip' && h.left > 0;
+      view.rock.visible = false;
+      if (!h) continue;
+      const t = Math.min(1, 1 - h.left / h.total);
+      const color = HAZARD_COLOR[h.kind];
+      const struck = h.left <= 0;
+      view.materials.edge.color.setHex(color);
+      view.materials.fill.color.setHex(color);
+      view.materials.fill.opacity = struck ? 0.72 : 0.35;
+      if (h.shape === 'strip') {
+        view.materials.fill.opacity = 0.16 + 0.34 * t + (t > 0.7 ? 0.12 * Math.sin(this.time * 40) : 0);
+        const mid = (STRIP_FROM + STRIP_TO) / 2;
+        view.strip.position.set(h.x, 0.06, mid);
+        view.stripFill.scale.set(h.size * 2 * Math.max(0.05, t), 1, 1);
+        view.edges.forEach((e, k) => (e.position.x = (k ? 1 : -1) * (h.size - 0.08)));
+        if (struck && h.kind === 'beam' && beams < 8) {
+          const fade = Math.max(0, h.linger / 0.3);
+          this.m.makeScale(h.size * 2 * (0.35 + 0.65 * fade), 1.7 * fade + 0.1, STRIP_TO - STRIP_FROM).setPosition(h.x, 0.05, mid);
+          this.beam.setMatrixAt(beams++, this.m);
+        }
+        continue;
+      }
+      const wobble = struck ? 1 + Math.sin(this.time * 5 + h.id) * 0.03 : 1;
+      view.circle.position.set(h.x, 0.06 + (h.id % 7) * 0.002, h.z);
+      view.circle.scale.setScalar(h.size * wobble);
+      view.circleFill.scale.setScalar(struck ? 1 : Math.max(0.01, t));
+      if (struck) {
+        if (Math.random() < 0.12) this.particles.spawn({ x: h.x + (Math.random() - 0.5) * h.size, y: 0.15, z: h.z + (Math.random() - 0.5) * h.size, vy: 1.4, color: 0xc8f56a, size: 0.26, life: 0.6 });
+        continue;
+      }
+      // Balvan, led i jed letí obloukem od bosse.
       const from = sim.boss ?? { x: 0, z: -18 };
       const f = Math.max(0, (t - 0.35) / 0.65);
       view.rock.visible = f > 0;
-      view.rock.position.set(from.x + (slam.x - from.x) * f, 5 + Math.sin(f * Math.PI) * 5 - f * 4.4, from.z + (slam.z - from.z) * f);
+      view.rock.material.color.setHex(h.kind === 'rock' ? 0x6d6288 : color);
+      view.rock.position.set(from.x + (h.x - from.x) * f, 5 + Math.sin(f * Math.PI) * 5 - f * 4.4, from.z + (h.z - from.z) * f);
       view.rock.rotation.set(f * 9, f * 5, 0);
-      view.rock.scale.setScalar(slam.radius * 0.5);
-    });
+      view.rock.scale.setScalar(h.size * (h.kind === 'poison' ? 0.32 : 0.5));
+    }
+    this.beam.count = beams;
+    this.beam.instanceMatrix.needsUpdate = true;
   }
 
   private drawBlobs(sim: Simulation): void {

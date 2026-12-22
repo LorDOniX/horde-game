@@ -1,9 +1,11 @@
 import {
   BOSS_NAMES,
+  BOSS_SKILLS,
   ENEMIES,
   MAX_SOLDIERS,
   WEAPON_ORDER,
   weaponDps,
+  type BossSkill,
   type EnemyId,
   type GateKind,
   type PowerId,
@@ -38,7 +40,7 @@ export type LevelEvent =
   /** `at` u bran a sudů je čas, kdy dorazí k četě. */
   | { type: 'gates'; at: number; gates: GateSpec[]; stepCost: number }
   | { type: 'crate'; at: number; hp: number; reward: Reward }
-  | { type: 'boss'; at: number; enemy: 'miniboss' | 'boss'; hp: number; name: string; minionHpScale: number };
+  | { type: 'boss'; at: number; enemy: 'miniboss' | 'boss'; hp: number; name: string; minionHpScale: number; skills: BossSkill[] };
 
 export interface LevelConfig {
   id: number;
@@ -60,6 +62,14 @@ export function bossFor(level: number): 'miniboss' | 'boss' | null {
 
 export function environmentFor(level: number): EnvironmentId {
   return ENVIRONMENTS[Math.floor((level - 1) / 3) % ENVIRONMENTS.length];
+}
+
+/** Boss má útok svého prostředí; po projetí všech prostředí si přibere druhý. */
+export function bossSkills(level: number, boss: 'miniboss' | 'boss'): BossSkill[] {
+  const env = Math.floor((level - 1) / 3);
+  const own = BOSS_SKILLS[env % BOSS_SKILLS.length];
+  if (boss === 'boss') return env < BOSS_SKILLS.length ? [own] : [own, BOSS_SKILLS[(env + 1 + Math.floor(env / BOSS_SKILLS.length)) % BOSS_SKILLS.length]];
+  return level < 5 ? [] : [env % 2 ? 'charge' : 'swarm'];
 }
 
 /** Odhad úrovně trvalých vylepšení. Cena roste exponenciálně, takže počet nákupů roste logaritmicky. */
@@ -217,6 +227,7 @@ export function createLevel(level: number): LevelConfig {
       hp: Math.round(power() * (boss === 'boss' ? 21 : 13) * (diff * 0.8 + 0.12)),
       name: boss === 'boss' ? BOSS_NAMES[env] : ENEMIES.miniboss.name,
       minionHpScale: Math.max(1, (power() * 1.6 * diff) / (10 * ENEMIES.runner.hp)),
+      skills: bossSkills(level, boss),
     });
   } else {
     addWave(duration + 1, 1.5);

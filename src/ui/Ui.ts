@@ -1,4 +1,4 @@
-import { POWERS, UPGRADES, WEAPONS, upgradeCost, type PowerId, type UpgradeId } from '../sim/config';
+import { POWERS, SKILL_HINTS, UPGRADES, WEAPONS, upgradeCost, type PowerId, type UpgradeId } from '../sim/config';
 import { ENVIRONMENT_NAMES, bossFor, environmentFor } from '../sim/levels';
 import type { SimEvent, Simulation } from '../sim/Simulation';
 import type { SaveData } from '../core/save';
@@ -44,6 +44,7 @@ export class Ui {
   private readonly bossBox = el('div', 'boss');
   private readonly bossName = el('b');
   private readonly bossBar = el('i');
+  private readonly bossShield = el('i', 'ice');
   private readonly status = el('div', 'status');
   private readonly weapon = el('span', 'chip');
   private readonly count = el('div', 'count');
@@ -65,7 +66,7 @@ export class Ui {
     const top = el('div', 'hud-top');
     top.append(this.levelChip, track, pause);
     const bossTrack = el('div', 'bar');
-    bossTrack.append(this.bossBar);
+    bossTrack.append(this.bossBar, this.bossShield);
     this.bossBox.append(this.bossName, bossTrack);
     for (const id of ['freeze', 'shield', 'rage'] as PowerId[]) {
       const p = el('div', 'power', `<span>${POWERS[id].name}</span><i></i>`);
@@ -99,6 +100,7 @@ export class Ui {
     if (sim.boss) {
       this.bossName.textContent = sim.boss.name;
       this.bossBar.style.width = `${Math.max(0, (sim.boss.hp / sim.boss.maxHp) * 100)}%`;
+      this.bossShield.style.width = `${sim.boss.shield > 0 ? (sim.boss.shield / sim.boss.maxShield) * 100 : 0}%`;
     }
     this.weapon.textContent = WEAPONS[sim.weapon].name;
     for (const [id, node] of this.powers) {
@@ -130,6 +132,7 @@ export class Ui {
         const r = e.reward;
         this.toast(r.type === 'weapon' ? `${WEAPONS[r.weapon].name}!` : r.type === 'power' ? `${POWERS[r.power].name}!` : `+${soldiersText(r.count)}`, 'gold');
       } else if (e.t === 'boss') this.toast(e.name, 'bad');
+      else if (e.t === 'skill') this.toast(SKILL_HINTS[e.skill], 'bad');
       else if (e.t === 'finalWave') this.toast('Poslední horda!', 'bad');
       else if (e.t === 'soldierLost') {
         this.danger.classList.remove('on');
