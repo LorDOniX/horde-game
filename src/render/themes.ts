@@ -43,6 +43,7 @@ const industry = kit('industrial');
 const nature = kit('nature');
 const station = kit('station');
 const boats = kit('watercraft');
+const camp = kit('survival');
 
 export const THEMES: Record<EnvironmentId, Theme> = {
   bridge: {
@@ -67,6 +68,8 @@ export const THEMES: Record<EnvironmentId, Theme> = {
       { models: roads('construction-cone'), count: 3, from: 7.6, to: 9.4, scale: 6 },
       { models: roads('traffic-light road-sign-warning'), count: 1, from: 7.7, to: 7.7, scale: 5.5, turn: 'road', chance: 0.7 },
       { models: industry('shipping-container-a shipping-container-b shipping-container-c'), count: 1, from: 10, to: 11, scale: 4, chance: 0.6 },
+      { models: camp('barrel barrel barrel-open box box-large box-open'), count: 4, from: 7.8, to: 10.5, scale: 4.2, jitter: 0.1 },
+      { models: camp('fence-fortified metal-panel-screws'), count: 2, from: 10.6, to: 11.4, scale: 4.4, turn: 'road', chance: 0.8 },
     ],
   },
   desert: {
@@ -74,12 +77,16 @@ export const THEMES: Record<EnvironmentId, Theme> = {
     road: '#7c7480', roadLine: '#ffe08a', curb: 0xe2bd86, ground: { kind: 'solid', color: 0xe8bd7c },
     scatter: [
       { models: nature('cactus_tall cactus_short'), count: 6, from: 8.2, to: 24, scale: 3.6, jitter: 0.35 },
-      { models: nature('rock_largeA rock_largeC rock_tallA rock_tallD rock_tallH'), count: 4, from: 9.5, to: 26, scale: 3.6, jitter: 0.45, tint: 0xffe2b8 },
+      { models: nature('rock_tallA rock_tallD rock_tallH'), count: 2, from: 12, to: 26, scale: 3.6, jitter: 0.45, tint: 0xffe2b8 },
+      { models: camp('rock-sand-a rock-sand-b rock-sand-c'), count: 4, from: 9.5, to: 26, scale: 4.2, jitter: 0.45 },
       { models: nature('tree_palm tree_palmBend'), count: 1, from: 9, to: 18, scale: 3.6 },
       { models: roads('sign-highway'), count: 1, from: 8.6, to: 8.6, scale: 4.2, turn: 'along', chance: 0.4 },
       { models: roads('electricity-pole'), count: 1, from: 10.5, to: 10.5, scale: 9, turn: 'along', even: true },
       { models: industry('windmill solar-panel-landscape-group'), count: 1, from: 18, to: 26, scale: 4, chance: 0.6 },
-      { models: nature('tent_detailedClosed'), count: 1, from: 11, to: 15, scale: 4, chance: 0.35 },
+      { models: nature('tent_detailedClosed'), count: 1, from: 13, to: 17, scale: 4, chance: 0.35 },
+      { models: camp('structure-canvas tent-canvas tent-canvas-half'), count: 1, from: 10.5, to: 13, scale: 4.6, turn: 'road', chance: 0.7 },
+      { models: camp('barrel barrel-open box chest workbench bucket bedroll campfire-pit'), count: 3, from: 8, to: 10.5, scale: 3.8, jitter: 0.1 },
+      { models: camp('signpost signpost-single'), count: 1, from: 8, to: 8.6, scale: 5, turn: 'along', chance: 0.6 },
     ], weather: 'dust',
   },
   snow: {
@@ -92,6 +99,9 @@ export const THEMES: Record<EnvironmentId, Theme> = {
       { models: grave('rocks rocks-tall'), count: 3, from: 8.2, to: 16, scale: 2.4, jitter: 0.3 },
       { models: roads('light-square'), count: 2, from: 7.5, to: 7.5, scale: 7, turn: 'road', even: true },
       { models: roads('construction-barrier'), count: 1, from: 7.9, to: 8.4, scale: 5 },
+      { models: camp('tree tree-tall'), count: 3, from: 10, to: 26, scale: 3.6, jitter: 0.25 },
+      { models: camp('barrel box-large tree-log tree-trunk resource-planks workbench-anvil campfire-pit'), count: 3, from: 8, to: 10.5, scale: 3.8, jitter: 0.1 },
+      { models: camp('structure-metal'), count: 1, from: 11, to: 13, scale: 5, turn: 'road', chance: 0.4 },
     ], weather: 'snow',
   },
   space: {
@@ -113,6 +123,9 @@ export const THEMES: Record<EnvironmentId, Theme> = {
       { models: nature('plant_bush plant_bushLarge plant_flatTall grass_large'), count: 14, from: 7.7, to: 15, scale: 3.6, jitter: 0.4 },
       { models: nature('rock_tallA rock_largeC statue_head statue_column statue_obelisk'), count: 2, from: 9, to: 15, scale: 3.4 },
       { models: nature('flower_redA mushroom_redGroup log_stackLarge'), count: 3, from: 7.8, to: 11, scale: 3 },
+      { models: camp('structure-canvas tent-canvas'), count: 1, from: 10, to: 12, scale: 4.6, turn: 'road', chance: 0.6 },
+      { models: camp('chest barrel box campfire-pit bedroll tree-log'), count: 2, from: 8, to: 10, scale: 3.8, jitter: 0.1 },
+      { models: camp('fence-fortified'), count: 1, from: 8.4, to: 9, scale: 4.2, turn: 'road', chance: 0.7 },
     ], weather: 'leaves',
   },
 };
