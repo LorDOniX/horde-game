@@ -1,8 +1,12 @@
 import {
+  ABILITIES,
+  COMBO_STEPS,
+  COMBO_WINDOW,
   DESPAWN_Z,
   ENEMIES,
   FLAMER_POWER,
   FLAMER_RANGE,
+  HORDE_ENERGY,
   LANE_WIDTH,
   LEFT_LANE_X,
   MAX_BULLETS,
@@ -17,9 +21,11 @@ import {
   SNIPER_POWER,
   SOLDIER_SPACING,
   SPAWN_Z,
+  SUMMON_ENERGY,
   UNITS,
   UNIT_ORDER,
   WEAPONS,
+  type AbilityId,
   type BossSkill,
   type EnemyId,
   type GateKind,
@@ -49,6 +55,8 @@ export interface Enemy {
   phase: number;
   /** Horda, se kterou nepřítel přišel. */
   horde: number;
+  /** Kolik energie dá hráči jeho smrt. */
+  energy: number;
 }
 
 export interface Horde {
@@ -165,6 +173,8 @@ export type SimEvent =
   | { t: 'strike'; kind: HazardKind; shape: 'circle' | 'strip'; x: number; z: number; size: number }
   | { t: 'heal'; x: number; z: number }
   | { t: 'snipe'; x: number; z: number; tx: number; tz: number }
+  | { t: 'ability'; ability: AbilityId }
+  | { t: 'combo'; count: number }
   | { t: 'finalWave' }
   | { t: 'end'; won: boolean };
 
@@ -197,6 +207,10 @@ export class Simulation {
   pierceBonus = 0;
   multishot = 1;
   coins = 0;
+  energy = 0;
+  /** Zabití v řadě; ztráta vojáka nebo delší pauza řadu ukončí. */
+  combo = 0;
+  bestCombo = 0;
   kills = 0;
   readonly powers: Record<PowerId, number> = { airstrike: 0, freeze: 0, shield: 0, rage: 0 };
 
@@ -224,6 +238,7 @@ export class Simulation {
   private healAcc = 0;
   private snipeAcc = 0;
   private flameAcc = 0;
+  private comboLeft = 0;
   private horde = 0;
   private ids = 1;
   private sorted: number[] = [];
@@ -329,11 +344,26 @@ export class Simulation {
     return null;
   }
 
+  canUse(id: AbilityId): boolean {
+    return this.state === 'running' && this.energy >= ABILITIES[id].cost;
+  }
+
+  useAbility(id: AbilityId): boolean {
+    if (!this.canUse(id)) return false;
+    this.energy -= ABILITIES[id].cost;
+    this.events.push({ t: 'ability', ability: id });
+    if (id === 'airstrike') this.airstrike();
+    else this.powers.freeze = Math.max(this.powers.freeze, POWERS.freeze.duration);
+    return true;
+  }
+
   step(dt: number): void {
     if (this.state !== 'running') return;
     this.time += dt;
     for (const id of Object.keys(this.powers) as PowerId[]) this.powers[id] = Math.max(0, this.powers[id] - dt);
 
+    this.comboLeft -= dt;
+    if (this.comboLeft <= 0) this.combo = 0;
     this.spawnDue();
     this.moveSquad(dt);
     this.moveItems(dt);
@@ -412,7 +442,7 @@ export class Simulation {
     const hp = def.hp * hpScale;
     return {
       id: this.ids++, type, x, z, hp, maxHp: hp, radius: def.radius,
-      speed: def.speed * this.rng.range(0.85, 1.15), vx: 0, hitAt: -9, phase: this.rng.next() * Math.PI * 2, horde: this.horde,
+      speed: def.speed * this.rng.range(0.85, 1.15), vx: 0, hitAt: -9, phase: this.rng.next() * Math.PI * 2, horde: this.horde, energy: 0,
     };
   }
 
@@ -421,6 +451,7 @@ export class Simulation {
     const center = event.lane === 'left' ? LEFT_LANE_X : event.lane === 'right' ? RIGHT_LANE_X : 0;
     const width = event.lane === 'both' ? ROAD_HALF * 2 - 1.2 : LANE_WIDTH;
     const hpScale = event.hpScale * this.tune(event.power, 0.85, 0.5) * this.ease;
+    const energy = HORDE_ENERGY / event.groups.reduce((n, g) => n + g.count, 0);
     // Odolnější typy jdou uprostřed hordy, běžci vepředu.
     for (const group of event.groups) {
       const def = ENEMIES[group.enemy];
@@ -432,7 +463,9 @@ export class Simulation {
         const inRow = Math.min(perRow, group.count - row * perRow);
         const x = center + ((i % perRow) - (inRow - 1) / 2) * spacing + this.rng.range(-0.18, 0.18);
         const z = SPAWN_Z + back - row * spacing * 0.95 + this.rng.range(-0.3, 0.3) + head * (this.level.scrollSpeed + def.speed);
-        this.enemies.push(this.makeEnemy(group.enemy, x, Math.min(z, -24), hpScale));
+        const e = this.makeEnemy(group.enemy, x, Math.min(z, -24), hpScale);
+        e.energy = energy;
+        this.enemies.push(e);
       }
     }
   }
@@ -611,6 +644,7 @@ export class Simulation {
       const type: EnemyId = i % 4 === 0 ? 'zombie' : 'runner';
       const e = this.makeEnemy(type, boss.x + this.rng.range(-spread, spread), boss.z - 5 - this.rng.range(0, 4), boss.minionHpScale);
       e.x = Math.max(-ROAD_HALF + 0.4, Math.min(ROAD_HALF - 0.4, e.x));
+      e.energy = SUMMON_ENERGY / count;
       e.speed = Math.min(e.speed, maxSpeed);
       this.enemies.push(e);
     }
@@ -953,6 +987,14 @@ export class Simulation {
     this.events.push({ t: 'kill', enemy: e.type, x: e.x, z: e.z, phase: e.phase });
     if (!byPlayer) return;
     this.kills++;
+    this.energy = Math.min(100, this.energy + e.energy);
+    this.combo++;
+    this.comboLeft = COMBO_WINDOW;
+    this.bestCombo = Math.max(this.bestCombo, this.combo);
+    if (COMBO_STEPS.includes(this.combo)) {
+      this.coins += this.combo * 0.1 * (1 + this.upgrades.coins * 0.1);
+      this.events.push({ t: 'combo', count: this.combo });
+    }
     this.coins += ENEMIES[e.type].coins * 0.3 * (1 + this.upgrades.coins * 0.1);
     if (e.type === 'exploder') {
       this.events.push({ t: 'explosion', x: e.x, z: e.z, radius: 2.2 });
@@ -1056,6 +1098,7 @@ export class Simulation {
     if (count <= 0 || (this.powers.shield > 0 && !ignoreShield)) return;
     const lost = Math.min(count, this.soldiers);
     this.soldiers -= lost;
+    this.combo = 0;
     this.wounded = Math.min(30, this.wounded + lost * 0.6);
     // Běžní vojáci kryjí specialisty, ti padnou až jako poslední.
     for (const id of UNIT_ORDER) {

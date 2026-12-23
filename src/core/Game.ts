@@ -1,12 +1,13 @@
-import { upgradeCost, type UpgradeId } from '../sim/config';
+import { upgradeCost, type AbilityId, type UpgradeId } from '../sim/config';
 import { createEndless, createLevel } from '../sim/levels';
 import { Simulation, easeAfter } from '../sim/Simulation';
-import { botTarget } from '../sim/bot';
+import { botAbility, botTarget } from '../sim/bot';
 import type { View } from '../render/View';
 import { Ui } from '../ui/Ui';
 import { GameAudio } from './audio';
 import { Input } from './input';
 import { claimDaily, settle, type Outcome } from './progress';
+import { vibrateFor } from './haptics';
 import { writeSave, type SaveData, type Volume } from './save';
 import { SKINS, type SkinId } from './skins';
 import { loadSquad } from '../render/assets';
@@ -28,6 +29,8 @@ export class Game {
   private width = 1;
   private height = 1;
   private quality = 0;
+  /** Zbývající čas zpomaleného záběru po smrti bosse. */
+  private slowLeft = 0;
   private slowFrames = 0;
   private busy = false;
   private outcome: Outcome | null = null;
@@ -44,6 +47,8 @@ export class Game {
     window.addEventListener('pointerdown', unlock);
     window.addEventListener('keydown', (e) => {
       unlock();
+      if (e.code === 'Digit1' || e.code === 'KeyQ') this.useAbility('freeze');
+      if (e.code === 'Digit2' || e.code === 'KeyE') this.useAbility('airstrike');
       if (e.code === 'Escape' || e.code === 'KeyP') this.mode === 'playing' ? this.pause() : this.mode === 'paused' && this.resume();
     });
     window.addEventListener('resize', () => this.resize());
@@ -60,9 +65,15 @@ export class Game {
     return {
       play: (level: number) => void this.play(level),
       endless: () => void this.play(null),
+      ability: (id: AbilityId) => this.useAbility(id),
       pause: () => this.pause(),
       resume: () => this.resume(),
       menu: () => void this.menu(),
+      vibration: (on: boolean) => {
+        this.save.vibration = on;
+        writeSave(this.save);
+        if (on) navigator.vibrate?.(40);
+      },
       buy: (id: UpgradeId) => this.buy(id),
       skin: (id: SkinId) => this.pickSkin(id),
       portraits: () => portraits(Object.values(SKINS).map((s) => s.body)),
@@ -108,6 +119,7 @@ export class Game {
       : new Simulation(createLevel(level), { ...upgrades }, easeAfter(fails.level === level ? fails.count : 0));
     await this.view.setEnvironment(sim.level.environment);
     this.sim = sim;
+    this.slowLeft = 0;
     this.view.begin();
     this.input.reset();
     this.ui.showHud(sim);
@@ -127,6 +139,10 @@ export class Game {
     this.mode = 'menu';
     this.ui.showMenu();
     this.busy = false;
+  }
+
+  private useAbility(id: AbilityId): void {
+    if (this.mode === 'playing') this.sim.useAbility(id);
   }
 
   private pause(): void {
@@ -201,9 +217,16 @@ export class Game {
   advance(dt: number): void {
     const { sim } = this;
     if (this.mode === 'menu') {
-      if (this.botTick++ % 8 === 0) sim.targetX = botTarget(sim);
+      if (this.botTick++ % 8 === 0) {
+        sim.targetX = botTarget(sim);
+        const ability = botAbility(sim);
+        if (ability) sim.useAbility(ability);
+      }
     } else if (this.mode === 'playing') this.input.apply(sim, dt);
 
+    // Zpomalení se plynule vrací do normální rychlosti.
+    this.slowLeft = Math.max(0, this.slowLeft - dt);
+    if (this.slowLeft > 0) dt *= 0.22 + 0.78 * Math.max(0, 1 - this.slowLeft / 0.5);
     let left = dt;
     while (left > 1e-6) {
       const step = Math.min(STEP, left);
@@ -213,10 +236,12 @@ export class Game {
     const events = sim.events;
     sim.events = [];
     this.view.handle(events, sim);
+    if (events.some((e) => e.t === 'kill' && (e.enemy === 'boss' || e.enemy === 'miniboss'))) this.slowLeft = 1.3;
     if (this.mode === 'playing') {
       this.audio.handle(events, sim.weapon);
       this.audio.intensity = sim.boss ? 1 : 0;
       this.ui.handle(events);
+      if (this.save.vibration) vibrateFor(events);
     }
     this.view.frame(sim, dt, sim.state !== 'lost' && dt > 0);
 

@@ -112,6 +112,21 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 
 .hint { position: absolute; left: 50%; bottom: 12%; translate: -50% 0; color: #fff; text-align: center; font: 400 22px/1.15 var(--display); -webkit-text-stroke: 6px var(--ink); paint-order: stroke fill; width: min(92vw, 380px); }
 
+.abilities { position: absolute; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 12px; }
+.ability { position: relative; width: 66px; height: 66px; border-radius: 50%; padding: 0; background: rgb(22 33 61 / 0.8); overflow: hidden; border: 4px solid var(--ink); touch-action: none; }
+.ability::before { content: ''; position: absolute; inset: auto 0 0; height: var(--fill, 0%); background: var(--a); opacity: 0.55; }
+.ability canvas { position: relative; display: block; width: 36px; height: 36px; margin: auto; opacity: 0.6; }
+.ability.freeze { --a: #1f9be6; }
+.ability.airstrike { --a: #f06a1f; }
+.ability.ready { border-color: #fff; animation: ready 0.9s infinite alternate; }
+.ability.ready::before { opacity: 1; }
+.ability.ready canvas { opacity: 1; }
+.ability.ready:active { transform: scale(0.92); }
+@keyframes ready { to { box-shadow: 0 0 0 7px rgb(255 255 255 / 0.3); } }
+
+.combo { position: absolute; right: 2px; top: 66px; text-align: right; color: color-mix(in srgb, var(--red) calc(var(--heat, 0) * 100%), var(--gold)); font: 400 19px/1 var(--display); -webkit-text-stroke: 6px var(--ink); paint-order: stroke fill; }
+.combo b { display: block; font-size: calc(30px + var(--heat, 0) * 14px); font-weight: 400; font-variant-numeric: tabular-nums; }
+
 .danger { position: fixed; inset: 0; box-shadow: inset 0 0 90px 18px var(--red); opacity: 0; }
 .danger.on { animation: danger 0.4s; }
 @keyframes danger { 20% { opacity: 0.75; } }
@@ -126,7 +141,9 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 .volume label { display: grid; grid-template-columns: 58px 1fr 54px; align-items: center; gap: 10px; min-height: 44px; font-weight: 800; }
 .volume output { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
 .volume.popover { position: absolute; right: 0; top: 52px; width: min(100%, 320px); padding: 8px 14px; border-radius: 17px; background: var(--paper); box-shadow: 0 5px 0 rgb(22 33 61 / 0.55), 0 0 0 3px var(--ink); }
-.volume input { appearance: none; -webkit-appearance: none; width: 100%; height: 44px; margin: 0; background: none; cursor: pointer; pointer-events: auto; touch-action: none; }
+.volume .switch { grid-template-columns: 1fr auto; }
+.volume .switch input { appearance: auto; -webkit-appearance: auto; width: 26px; height: 26px; accent-color: var(--gold-deep); }
+.volume input[type='range'] { appearance: none; -webkit-appearance: none; width: 100%; height: 44px; margin: 0; background: none; cursor: pointer; pointer-events: auto; touch-action: none; }
 .volume input::-webkit-slider-runnable-track { height: 12px; border-radius: 9px; background: linear-gradient(90deg, var(--gold) var(--v), #cbc4dd var(--v)); }
 .volume input::-moz-range-track { height: 12px; border-radius: 9px; background: linear-gradient(90deg, var(--gold) var(--v), #cbc4dd var(--v)); }
 .volume input::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -8px; border-radius: 50%; background: #fff; border: 5px solid var(--ink); }
@@ -232,4 +249,5 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .danger.on { animation-duration: 0.01s; }
+  .ability.ready { animation: none; }
 }

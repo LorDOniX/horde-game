@@ -1,10 +1,12 @@
-import { POWERS, SKILL_HINTS, UNITS, UNIT_ORDER, UPGRADES, WEAPONS, upgradeCost, type GateKind, type PowerId, type UnitId, type UpgradeId } from '../sim/config';
+import { ABILITIES, POWERS, SKILL_HINTS, UNITS, UNIT_ORDER, UPGRADES, WEAPONS, upgradeCost, type AbilityId, type GateKind, type PowerId, type UnitId, type UpgradeId } from '../sim/config';
 import { ENVIRONMENT_NAMES, bossFor, environmentFor } from '../sim/levels';
 import type { SimEvent, Simulation } from '../sim/Simulation';
+import { canVibrate } from '../core/haptics';
 import { ENDLESS_FROM, STAR_SHARE, dailyState, starsOf, type Outcome } from '../core/progress';
 import type { SaveData, Volume } from '../core/save';
 import { SKINS, SKIN_ORDER, type SkinId } from '../core/skins';
 import { gateValue } from '../render/items';
+import { drawPowerIcon } from '../render/labels';
 
 const STAR = 'M12 1.8l3.1 6.5 7.1.9-5.2 4.9 1.3 7.1L12 17.8l-6.3 3.4L7 14.1 1.8 9.2l7.1-.9z';
 
@@ -27,6 +29,7 @@ const POWER_COLORS: Record<PowerId, string> = { airstrike: '#c9480a', freeze: '#
 export interface UiActions {
   play(level: number): void;
   endless(): void;
+  ability(id: AbilityId): void;
   skin(id: SkinId): Promise<void>;
   portraits(): Promise<Map<string, string>>;
   /** Vyzvedne denní odměnu a vrátí počet mincí. */
@@ -36,6 +39,7 @@ export interface UiActions {
   menu(): void;
   buy(id: UpgradeId): void;
   /** `done` přijde až po puštění posuvníku. */
+  vibration(on: boolean): void;
   volume(kind: keyof Volume, value: number, done: boolean): void;
 }
 
@@ -84,6 +88,9 @@ export class Ui {
   private readonly hint = el('div', 'hint', 'Táhni prstem doleva a doprava.<br>Vlevo střílej hordu, vpravo sbírej bonusy.');
   private readonly powers = new Map<PowerId, HTMLElement>();
   private readonly units = new Map<UnitId, HTMLElement>();
+  private readonly abilities = new Map<AbilityId, HTMLButtonElement>();
+  private readonly combo = el('div', 'combo', '<b></b><span>v řadě</span>');
+  private comboShown = 0;
   private screen: HTMLElement | null = null;
   private shownCount = -1;
   private toastEl: HTMLElement | null = null;
@@ -118,7 +125,24 @@ export class Ui {
       squad.append(chip);
     }
     this.status.append(squad);
-    this.hud.append(this.danger, top, this.bossBox, this.hint, this.count, this.status);
+    const buttons = el('div', 'abilities');
+    for (const id of ['freeze', 'airstrike'] as AbilityId[]) {
+      const b = el('button', `ability ${id}`);
+      const icon = el('canvas');
+      icon.width = icon.height = 100;
+      const ctx = icon.getContext('2d')!;
+      ctx.translate(50, 50);
+      drawPowerIcon(ctx, id);
+      b.append(icon);
+      b.setAttribute('aria-label', POWERS[id].name);
+      // pointerdown reaguje hned a nečeká na zvednutí prstu.
+      b.addEventListener('pointerdown', () => actions.ability(id));
+      b.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && actions.ability(id));
+      this.abilities.set(id, b);
+      buttons.append(b);
+    }
+    this.combo.hidden = true;
+    this.hud.append(this.danger, top, this.bossBox, this.hint, this.count, this.combo, this.status, buttons);
     this.hud.hidden = true;
     root.append(this.hud);
   }
@@ -169,6 +193,18 @@ export class Ui {
       this.count.textContent = String(sim.soldiers);
     }
     this.updateHordes(sim, project);
+    for (const [id, node] of this.abilities) {
+      const fill = Math.min(1, sim.energy / ABILITIES[id].cost);
+      node.style.setProperty('--fill', `${Math.floor(fill * 100)}%`);
+      node.classList.toggle('ready', fill >= 1);
+      node.setAttribute('aria-disabled', String(fill < 1));
+    }
+    this.combo.hidden = sim.combo < 10;
+    if (sim.combo !== this.comboShown) {
+      this.comboShown = sim.combo;
+      this.combo.firstElementChild!.textContent = String(sim.combo);
+      this.combo.style.setProperty('--heat', String(Math.min(1, sim.combo / 200)));
+    }
     const p = project(sim.x, 1.75, -0.4);
     this.count.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -100%)`;
   }
@@ -209,6 +245,8 @@ export class Ui {
         this.toast(r.type === 'weapon' ? `${WEAPONS[r.weapon].name}!` : r.type === 'power' ? `${POWERS[r.power].name}!` : r.type === 'unit' ? `${UNITS[r.unit].name} ${UNITS[r.unit].about}` : `+${soldiersText(r.count)}`, 'gold', r.type === 'unit');
       } else if (e.t === 'boss') this.toast(e.name, 'bad');
       else if (e.t === 'skill') this.toast(SKILL_HINTS[e.skill], 'bad');
+      else if (e.t === 'ability') this.toast(`${POWERS[e.ability].name}!`, 'gold');
+      else if (e.t === 'combo') this.toast(`${e.count} v řadě!`, 'gold');
       else if (e.t === 'finalWave') this.toast('Poslední horda!', 'bad');
       else if (e.t === 'soldierLost') {
         this.danger.classList.remove('on');
@@ -290,6 +328,15 @@ export class Ui {
       range.addEventListener('change', () => send(true));
       show();
       row.append(range, value);
+      panel.append(row);
+    }
+    if (canVibrate) {
+      const row = el('label', 'switch', '<span>Vibrace</span>');
+      const box = el('input');
+      box.type = 'checkbox';
+      box.checked = this.save.vibration;
+      box.addEventListener('change', () => this.actions.vibration(box.checked));
+      row.append(box);
       panel.append(row);
     }
     return panel;

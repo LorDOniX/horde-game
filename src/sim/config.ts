@@ -121,6 +121,18 @@ export const SNIPER_POWER = 9;
 export const FLAMER_POWER = 2.2;
 export const FLAMER_RANGE = 9.5;
 
+/** Schopnosti, které hráč spouští sám. Energie (0–100) se nabíjí zabíjením. */
+export type AbilityId = 'freeze' | 'airstrike';
+
+export const ABILITIES: Record<AbilityId, { cost: number }> = { freeze: { cost: 50 }, airstrike: { cost: 100 } };
+/** Energie za celou pobitou hordu a za hordu přivolanou bossem. */
+export const HORDE_ENERGY = 21;
+export const SUMMON_ENERGY = 9;
+
+/** Zabití v řadě: kolik sekund smí uplynout mezi dvěma zabitími. */
+export const COMBO_WINDOW = 2;
+export const COMBO_STEPS = [50, 100, 200, 400, 800, 1600];
+
 export type UpgradeId = 'squad' | 'damage' | 'rate' | 'coins';
 export type Upgrades = Record<UpgradeId, number>;
 

@@ -1,4 +1,4 @@
-import { ROAD_HALF, type GateKind } from './config';
+import { ROAD_HALF, type AbilityId, type GateKind } from './config';
 import type { Simulation } from './Simulation';
 
 /** Nejbližší místo na silnici, kde četu nic nezasáhne; null = teď nic nehrozí. */
@@ -51,4 +51,17 @@ export function botTarget(sim: Simulation): number {
   if (threat && threat.z > -42) return threat.x;
   if (sim.boss) return sim.boss.x;
   return next[0]?.x ?? crate?.x ?? -2.5;
+}
+
+/** Kdy bot sáhne po schopnosti: nálet na velkou hordu nebo bosse, zmrazení v nouzi. */
+export function botAbility(sim: Simulation): AbilityId | null {
+  let close = 0;
+  let inRange = 0;
+  for (const e of sim.enemies) {
+    if (e.z > -11 && e.z < 0) close++;
+    if (e.z > -40) inRange++;
+  }
+  if (sim.canUse('airstrike') && (inRange > 45 || sim.boss?.mode === 'hold')) return 'airstrike';
+  if (sim.canUse('freeze') && close > Math.max(4, sim.soldiers * 0.25)) return 'freeze';
+  return null;
 }

@@ -393,6 +393,11 @@ export class View {
           this.shake = 0.5;
           this.particles.burst(e.x, 0.7, e.z, 22, { color: [0xe08a4e, 0xb85c3a], speed: 6, size: 0.32, life: 0.7, gravity: 14 });
           break;
+        case 'ability':
+          this.shake = Math.max(this.shake, 0.6);
+          this.ring(0, -14, 15, e.ability === 'freeze' ? 0x9fe4ff : 0xffa64a, 0.6);
+          if (e.ability === 'freeze') for (let i = 0; i < 40; i++) this.particles.spawn({ x: (Math.random() - 0.5) * 12, y: Math.random() * 2, z: -Math.random() * 34, vy: 1.5, color: 0xd6f6ff, size: 0.4, life: 0.8, glow: true });
+          break;
         case 'heal':
           this.ring(e.x, e.z, 1.1, UNIT_COLOR.medic, 0.5);
           this.particles.burst(e.x, 1.3, e.z, 8, { color: [0x3ddc7f, 0xffffff], speed: 1.6, size: 0.24, life: 0.7, up: 1.6 });

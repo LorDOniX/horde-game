@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BOSS_SKILLS, MAX_SOLDIERS, NO_UPGRADES, type BossSkill, type Upgrades } from '../src/sim/config';
+import { ABILITIES, BOSS_SKILLS, MAX_SOLDIERS, NO_UPGRADES, type BossSkill, type Upgrades } from '../src/sim/config';
 import { bossFor, createEndless, createLevel, type GateSpec } from '../src/sim/levels';
 import { Simulation } from '../src/sim/Simulation';
 import { botTarget } from '../src/sim/bot';
@@ -167,5 +167,22 @@ describe('nekonečný režim', () => {
     expect(sim.state).toBe('lost');
     expect(bosses).toBeGreaterThan(0);
     expect(sim.meters).toBeGreaterThan(300);
+  });
+});
+
+describe('schopnosti a série', () => {
+  it('energie se nabíjí zabíjením a schopnost ji utratí', () => {
+    const sim = new Simulation(createLevel(3), NO_UPGRADES);
+    expect(sim.useAbility('freeze')).toBe(false);
+    while (sim.energy < ABILITIES.freeze.cost && sim.state === 'running') {
+      sim.soldiers = Math.max(sim.soldiers, 40);
+      sim.targetX = botTarget(sim);
+      sim.step(1 / 60);
+    }
+    const before = sim.energy;
+    expect(sim.useAbility('freeze')).toBe(true);
+    expect(sim.energy).toBeCloseTo(before - ABILITIES.freeze.cost);
+    expect(sim.powers.freeze).toBeGreaterThan(0);
+    expect(sim.bestCombo).toBeGreaterThan(1);
   });
 });

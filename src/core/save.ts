@@ -14,6 +14,7 @@ export interface SaveData {
   coins: number;
   upgrades: Upgrades;
   volume: Volume;
+  vibration: boolean;
   /** Nejlepší počet hvězd podle čísla levelu. */
   stars: Record<number, number>;
   skins: SkinId[];
@@ -29,7 +30,7 @@ const KEY = 'horde-assault';
 
 export function loadSave(): SaveData {
   const fresh: SaveData = {
-    unlocked: 1, coins: 0, upgrades: { ...NO_UPGRADES }, volume: { sound: DEFAULT_VOLUME, music: DEFAULT_VOLUME },
+    unlocked: 1, coins: 0, upgrades: { ...NO_UPGRADES }, volume: { sound: DEFAULT_VOLUME, music: DEFAULT_VOLUME }, vibration: true,
     stars: {}, skins: ['soldier'], skin: 'soldier', daily: { last: '', streak: 0 }, best: 0, fails: { level: 0, count: 0 },
   };
   try {
