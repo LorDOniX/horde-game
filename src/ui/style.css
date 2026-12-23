@@ -96,6 +96,7 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 .power i::before { content: ''; display: block; height: 100%; width: calc(var(--t) * 100%); background: #fff; }
 
 .count { position: fixed; left: 0; top: 0; will-change: transform; color: #fff; font: 400 34px/1 var(--display); -webkit-text-stroke: 7px var(--ink); paint-order: stroke fill; }
+.count.horde { color: #ff7468; transform-origin: 50% 100%; }
 .count.up { animation: pop 0.3s; }
 .count.down { animation: pop 0.3s; color: #ff8d84; }
 @keyframes pop { 40% { font-size: 48px; } }

@@ -47,6 +47,16 @@ export interface Enemy {
   /** Čas posledního zásahu, pro bliknutí. */
   hitAt: number;
   phase: number;
+  /** Horda, se kterou nepřítel přišel. */
+  horde: number;
+}
+
+export interface Horde {
+  id: number;
+  count: number;
+  /** Střed napříč silnicí a zadní okraj hordy. */
+  x: number;
+  back: number;
 }
 
 export interface Boss extends Enemy {
@@ -214,6 +224,7 @@ export class Simulation {
   private healAcc = 0;
   private snipeAcc = 0;
   private flameAcc = 0;
+  private horde = 0;
   private ids = 1;
   private sorted: number[] = [];
 
@@ -290,6 +301,22 @@ export class Simulation {
     out.x = (i - row * cols - (inRow - 1) / 2) * SOLDIER_SPACING + (row % 2 ? 0.08 : -0.08);
     out.z = row * SOLDIER_SPACING;
     return out;
+  }
+
+  /** Přeživší nepřátelé po hordách, od nejstarší. */
+  hordes(): Horde[] {
+    const found = new Map<number, Horde>();
+    for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
+      const h = found.get(e.horde);
+      if (!h) found.set(e.horde, { id: e.horde, count: 1, x: e.x, back: e.z });
+      else {
+        h.count++;
+        h.x += (e.x - h.x) / h.count;
+        h.back = Math.min(h.back, e.z);
+      }
+    }
+    return [...found.values()].sort((a, b) => a.id - b.id);
   }
 
   /** Speciální role vojáka podle pořadí ve formaci (první řada). */
@@ -385,11 +412,12 @@ export class Simulation {
     const hp = def.hp * hpScale;
     return {
       id: this.ids++, type, x, z, hp, maxHp: hp, radius: def.radius,
-      speed: def.speed * this.rng.range(0.85, 1.15), vx: 0, hitAt: -9, phase: this.rng.next() * Math.PI * 2,
+      speed: def.speed * this.rng.range(0.85, 1.15), vx: 0, hitAt: -9, phase: this.rng.next() * Math.PI * 2, horde: this.horde,
     };
   }
 
   private spawnWave(event: Extract<LevelEvent, { type: 'wave' }>, head: number): void {
+    this.horde++;
     const center = event.lane === 'left' ? LEFT_LANE_X : event.lane === 'right' ? RIGHT_LANE_X : 0;
     const width = event.lane === 'both' ? ROAD_HALF * 2 - 1.2 : LANE_WIDTH;
     const hpScale = event.hpScale * this.tune(event.power, 0.85, 0.5) * this.ease;
@@ -578,6 +606,7 @@ export class Simulation {
   }
 
   private summon(boss: Boss, count: number, spread: number, maxSpeed: number): void {
+    this.horde++;
     for (let i = 0; i < count && this.enemies.length < MAX_ENEMIES; i++) {
       const type: EnemyId = i % 4 === 0 ? 'zombie' : 'runner';
       const e = this.makeEnemy(type, boss.x + this.rng.range(-spread, spread), boss.z - 5 - this.rng.range(0, 4), boss.minionHpScale);

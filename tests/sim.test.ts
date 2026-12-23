@@ -141,6 +141,19 @@ describe('speciální jednotky', () => {
   });
 });
 
+describe('hordy', () => {
+  it('počítá zbývající nepřátele v každé hordě zvlášť', () => {
+    const wave = (at: number, count: number) => ({ type: 'wave' as const, at, groups: [{ enemy: 'zombie' as const, count }], hpScale: 1, lane: 'left' as const, power: 26 });
+    const sim = stage(1, [wave(0, 30), wave(3, 12)]);
+    sim.targetX = -3.1;
+    run(sim, 3.1);
+    expect(sim.hordes().map((h) => h.count)).toEqual([30 - sim.kills, 12]);
+    run(sim, 5);
+    expect(sim.kills).toBeGreaterThan(0);
+    expect(sim.hordes().reduce((n, h) => n + h.count, 0)).toBe(sim.enemies.length);
+  });
+});
+
 describe('nekonečný režim', () => {
   it('pošle bosse a nakonec četu porazí', () => {
     const sim = new Simulation(createEndless(7, 8), { squad: 5, damage: 9, rate: 7, coins: 0 });

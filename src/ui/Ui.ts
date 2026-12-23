@@ -77,6 +77,8 @@ export class Ui {
   private readonly status = el('div', 'status');
   private readonly weapon = el('span', 'chip');
   private readonly count = el('div', 'count');
+  /** Počty nepřátel nad hordami, podle čísla hordy. */
+  private readonly hordes = new Map<number, HTMLElement>();
   private readonly danger = el('div', 'danger');
   private readonly hint = el('div', 'hint', 'Táhni prstem doleva a doprava.<br>Vlevo střílej hordu, vpravo sbírej bonusy.');
   private readonly powers = new Map<PowerId, HTMLElement>();
@@ -130,6 +132,8 @@ export class Ui {
     this.hint.hidden = sim.level.id > 2 || sim.level.endless;
     this.shownCount = -1;
     this.toastEl?.remove();
+    for (const node of this.hordes.values()) node.remove();
+    this.hordes.clear();
     this.count.className = 'count';
   }
 
@@ -163,8 +167,33 @@ export class Ui {
       this.shownCount = sim.soldiers;
       this.count.textContent = String(sim.soldiers);
     }
+    this.updateHordes(sim, project);
     const p = project(sim.x, 1.75, -0.4);
     this.count.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -100%)`;
+  }
+
+  private updateHordes(sim: Simulation, project: (x: number, y: number, z: number) => { x: number; y: number }): void {
+    const alive = new Set<number>();
+    for (const h of sim.hordes()) {
+      alive.add(h.id);
+      let node = this.hordes.get(h.id);
+      if (!node) {
+        node = el('div', 'count horde');
+        this.hordes.set(h.id, node);
+        this.hud.prepend(node);
+      }
+      const text = String(h.count);
+      if (node.textContent !== text) node.textContent = text;
+      const p = project(h.x, 1.5, h.back);
+      // Velikost klesá se vzdáleností stejně jako všechno ostatní ve scéně.
+      const unit = project(h.x + 1, 1.5, h.back).x - p.x;
+      node.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -100%) scale(${Math.max(0.55, Math.min(1, unit / 30))})`;
+    }
+    for (const [id, node] of this.hordes) {
+      if (alive.has(id)) continue;
+      node.remove();
+      this.hordes.delete(id);
+    }
   }
 
   handle(events: SimEvent[]): void {
