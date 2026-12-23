@@ -1,3 +1,4 @@
+import { DEFAULT_VOLUME, type Volume } from './save';
 import type { WeaponId } from '../sim/config';
 import type { SimEvent } from '../sim/Simulation';
 
@@ -27,6 +28,7 @@ const SAMPLES: Record<string, string[]> = {
 export class GameAudio {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
+  private sound!: GainNode;
   private music!: GainNode;
   private noise!: AudioBuffer;
   private readonly buffers = new Map<string, AudioBuffer[]>();
@@ -34,9 +36,15 @@ export class GameAudio {
   private beat = 0;
   private nextBeat = 0;
   private playing = false;
+  private previewUntil = Infinity;
   intensity = 0;
 
-  constructor(public muted: boolean) {}
+  constructor(private volume: Volume) {}
+
+  /** Ucho vnímá hlasitost zhruba s druhou mocninou; výchozí poloha posuvníku je základní hlasitost. */
+  private level(value: number): number {
+    return (value / DEFAULT_VOLUME) ** 2;
+  }
 
   /** Prohlížeče pustí zvuk až po prvním klepnutí. */
   unlock(): void {
@@ -49,11 +57,14 @@ export class GameAudio {
     limiter.threshold.value = -14;
     limiter.ratio.value = 8;
     this.master = ctx.createGain();
-    this.master.gain.value = this.muted ? 0 : 0.8;
+    this.master.gain.value = 0.8;
     this.master.connect(limiter).connect(ctx.destination);
     this.music = ctx.createGain();
-    this.music.gain.value = 0.34;
+    this.music.gain.value = 0.34 * this.level(this.volume.music);
     this.music.connect(this.master);
+    this.sound = ctx.createGain();
+    this.sound.gain.value = this.level(this.volume.sound);
+    this.sound.connect(this.master);
     this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -64,9 +75,11 @@ export class GameAudio {
     }
   }
 
-  setMuted(muted: boolean): void {
-    this.muted = muted;
-    if (this.ctx) this.master.gain.setTargetAtTime(muted ? 0 : 0.8, this.ctx.currentTime, 0.02);
+  setVolume(volume: Volume): void {
+    this.volume = { ...volume };
+    if (!this.ctx) return;
+    this.sound.gain.setTargetAtTime(this.level(volume.sound), this.ctx.currentTime, 0.02);
+    this.music.gain.setTargetAtTime(0.34 * this.level(volume.music), this.ctx.currentTime, 0.02);
   }
 
   suspend(): void {
@@ -79,7 +92,7 @@ export class GameAudio {
 
   play(name: string, volume = 1, rate = 1, gap = 0.04): void {
     const ctx = this.ctx;
-    if (!ctx || this.muted) return;
+    if (!ctx || this.volume.sound === 0) return;
     if (ctx.currentTime - (this.last.get(name) ?? -9) < gap) return;
     this.last.set(name, ctx.currentTime);
     const list = this.buffers.get(name);
@@ -89,11 +102,11 @@ export class GameAudio {
     src.playbackRate.value = rate * (0.94 + Math.random() * 0.12);
     const g = ctx.createGain();
     g.gain.value = volume;
-    src.connect(g).connect(this.master);
+    src.connect(g).connect(this.sound);
     src.start();
   }
 
-  private tone(freq: number, at: number, length: number, type: OscillatorType, volume: number, out: AudioNode = this.master, slide = 1): void {
+  private tone(freq: number, at: number, length: number, type: OscillatorType, volume: number, out: AudioNode = this.sound, slide = 1): void {
     const ctx = this.ctx!;
     const o = ctx.createOscillator();
     const g = ctx.createGain();
@@ -123,7 +136,7 @@ export class GameAudio {
 
   private chord(freqs: number[], step: number, volume = 0.16): void {
     const ctx = this.ctx;
-    if (!ctx || this.muted) return;
+    if (!ctx || this.volume.sound === 0) return;
     freqs.forEach((f, i) => this.tone(f, ctx.currentTime + i * step, 0.28, 'triangle', volume));
   }
 
@@ -166,8 +179,16 @@ export class GameAudio {
 
   startMusic(): void {
     this.playing = true;
+    this.previewUntil = Infinity;
     this.nextBeat = this.ctx ? this.ctx.currentTime + 0.1 : 0;
     this.beat = 0;
+  }
+
+  /** Pár taktů na vyzkoušení hlasitosti. */
+  previewMusic(): void {
+    if (this.playing) return;
+    this.startMusic();
+    this.previewUntil = (this.ctx?.currentTime ?? 0) + 2;
   }
 
   stopMusic(): void {
@@ -178,6 +199,7 @@ export class GameAudio {
   update(): void {
     const ctx = this.ctx;
     if (!ctx || !this.playing || ctx.state !== 'running') return;
+    if (ctx.currentTime > this.previewUntil) return this.stopMusic();
     if (this.nextBeat < ctx.currentTime - 0.5) this.nextBeat = ctx.currentTime + 0.05;
     const step = 60 / (118 + this.intensity * 18) / 4;
     const roots = [55, 55, 65.41, 49];

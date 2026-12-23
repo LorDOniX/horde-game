@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { claimDaily, dailyState, settle } from '../src/core/progress';
 import { loadSave } from '../src/core/save';
 import { NO_UPGRADES } from '../src/sim/config';
@@ -50,5 +50,20 @@ describe('denní odměna', () => {
     const save = loadSave();
     const got = Array.from({ length: 8 }, (_, i) => claimDaily(save, day(1 + i)));
     expect(got).toEqual([60, 90, 130, 180, 240, 320, 500, 60]);
+  });
+});
+
+describe('hlasitost', () => {
+  const load = (saved: object) => {
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(saved) });
+    const { volume } = loadSave();
+    vi.unstubAllGlobals();
+    return volume;
+  };
+
+  it('převezme vypnutý zvuk ze starší verze a jinak drží uložené hodnoty', () => {
+    expect(load({ muted: true })).toEqual({ sound: 0, music: 0 });
+    expect(load({ muted: false })).toEqual({ sound: 0.7, music: 0.7 });
+    expect(load({ volume: { sound: 0.4, music: 0 } })).toEqual({ sound: 0.4, music: 0 });
   });
 });

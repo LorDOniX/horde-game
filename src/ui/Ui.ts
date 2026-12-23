@@ -2,7 +2,7 @@ import { POWERS, SKILL_HINTS, UNITS, UNIT_ORDER, UPGRADES, WEAPONS, upgradeCost,
 import { ENVIRONMENT_NAMES, bossFor, environmentFor } from '../sim/levels';
 import type { SimEvent, Simulation } from '../sim/Simulation';
 import { ENDLESS_FROM, STAR_SHARE, dailyState, starsOf, type Outcome } from '../core/progress';
-import type { SaveData } from '../core/save';
+import type { SaveData, Volume } from '../core/save';
 import { SKINS, SKIN_ORDER, type SkinId } from '../core/skins';
 import { gateValue } from '../render/items';
 
@@ -35,7 +35,8 @@ export interface UiActions {
   resume(): void;
   menu(): void;
   buy(id: UpgradeId): void;
-  toggleSound(): void;
+  /** `done` přijde až po puštění posuvníku. */
+  volume(kind: keyof Volume, value: number, done: boolean): void;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', html = ''): HTMLElementTagNameMap[K] {
@@ -185,6 +186,8 @@ export class Ui {
       const text = String(h.count);
       if (node.textContent !== text) node.textContent = text;
       const p = project(h.x, 1.5, h.back);
+      // Úplně vzadu by se číslo krylo s horní lištou.
+      node.hidden = p.y < 80;
       // Velikost klesá se vzdáleností stejně jako všechno ostatní ve scéně.
       const unit = project(h.x + 1, 1.5, h.back).x - p.x;
       node.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -100%) scale(${Math.max(0.55, Math.min(1, unit / 30))})`;
@@ -247,14 +250,49 @@ export class Ui {
     const top = el('div', 'menu-top');
     const coins = el('span', 'chip', '<i class="coin"></i>');
     coins.append(number(this.save.coins));
-    const sound = el('button', 'icon-btn', this.save.muted ? ICON.mute : ICON.sound);
-    sound.setAttribute('aria-label', this.save.muted ? 'Zapnout zvuk' : 'Vypnout zvuk');
+    const silent = () => this.save.volume.sound === 0 && this.save.volume.music === 0;
+    const sound = el('button', 'icon-btn', silent() ? ICON.mute : ICON.sound);
+    sound.setAttribute('aria-label', 'Hlasitost');
+    sound.setAttribute('aria-expanded', 'false');
+    let panel: HTMLElement | null = null;
     sound.addEventListener('click', () => {
-      this.actions.toggleSound();
-      top.replaceWith(this.topRow());
+      if (panel) {
+        panel.remove();
+        panel = null;
+      } else {
+        panel = this.volumePanel(() => (sound.innerHTML = silent() ? ICON.mute : ICON.sound));
+        panel.classList.add('popover');
+        top.append(panel);
+      }
+      sound.setAttribute('aria-expanded', String(!!panel));
     });
     top.append(coins, sound);
     return top;
+  }
+
+  private volumePanel(onChange: () => void = () => undefined): HTMLElement {
+    const panel = el('div', 'volume');
+    for (const [kind, label] of [['sound', 'Zvuky'], ['music', 'Hudba']] as const) {
+      const row = el('label', '', `<span>${label}</span>`);
+      const range = el('input');
+      const value = el('output');
+      Object.assign(range, { type: 'range', min: '0', max: '100', step: '5', value: String(Math.round(this.save.volume[kind] * 100)) });
+      const show = () => {
+        value.textContent = range.value === '0' ? 'vyp.' : `${range.value} %`;
+        range.style.setProperty('--v', `${range.value}%`);
+      };
+      const send = (done: boolean) => {
+        this.actions.volume(kind, Number(range.value) / 100, done);
+        show();
+        onChange();
+      };
+      range.addEventListener('input', () => send(false));
+      range.addEventListener('change', () => send(true));
+      show();
+      row.append(range, value);
+      panel.append(row);
+    }
+    return panel;
   }
 
   private upgradeGrid(refresh: () => void): HTMLElement {
@@ -407,9 +445,9 @@ export class Ui {
     const card = el('div', 'card result', '<h2>Pauza</h2>');
     const list = el('div');
     list.style.cssText = 'display:grid;gap:14px;margin-top:16px';
-    list.append(this.button('Pokračovat', 'btn', () => this.actions.resume()), this.button('Do menu', 'btn second', () => this.actions.menu()));
+    list.append(this.volumePanel(), this.button('Pokračovat', 'btn', () => this.actions.resume()), this.button('Do menu', 'btn second', () => this.actions.menu()));
     card.append(list);
-    screen.append(this.topRow(), card);
+    screen.append(card);
     this.open(screen);
   }
 

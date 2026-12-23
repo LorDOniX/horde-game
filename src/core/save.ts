@@ -1,11 +1,19 @@
 import { NO_UPGRADES, type Upgrades } from '../sim/config';
 import { SKINS, type SkinId } from './skins';
 
+/** Hlasitost 0–1, nula znamená vypnuto. */
+export interface Volume {
+  sound: number;
+  music: number;
+}
+
+export const DEFAULT_VOLUME = 0.7;
+
 export interface SaveData {
   unlocked: number;
   coins: number;
   upgrades: Upgrades;
-  muted: boolean;
+  volume: Volume;
   /** Nejlepší počet hvězd podle čísla levelu. */
   stars: Record<number, number>;
   skins: SkinId[];
@@ -21,13 +29,16 @@ const KEY = 'horde-assault';
 
 export function loadSave(): SaveData {
   const fresh: SaveData = {
-    unlocked: 1, coins: 0, upgrades: { ...NO_UPGRADES }, muted: false,
+    unlocked: 1, coins: 0, upgrades: { ...NO_UPGRADES }, volume: { sound: DEFAULT_VOLUME, music: DEFAULT_VOLUME },
     stars: {}, skins: ['soldier'], skin: 'soldier', daily: { last: '', streak: 0 }, best: 0, fails: { level: 0, count: 0 },
   };
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<SaveData> | null;
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as (Partial<SaveData> & { muted?: boolean }) | null;
     if (!raw) return fresh;
-    const save = { ...fresh, ...raw, upgrades: { ...fresh.upgrades, ...raw.upgrades } };
+    const { muted, ...rest } = raw;
+    // Starší verze uměla zvuk jen zapnout a vypnout.
+    const volume = { ...(muted ? { sound: 0, music: 0 } : fresh.volume), ...raw.volume };
+    const save = { ...fresh, ...rest, volume, upgrades: { ...fresh.upgrades, ...raw.upgrades } };
     if (!(save.skin in SKINS)) save.skin = 'soldier';
     return save;
   } catch {

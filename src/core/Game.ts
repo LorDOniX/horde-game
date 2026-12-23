@@ -7,7 +7,7 @@ import { Ui } from '../ui/Ui';
 import { GameAudio } from './audio';
 import { Input } from './input';
 import { claimDaily, settle, type Outcome } from './progress';
-import { writeSave, type SaveData } from './save';
+import { writeSave, type SaveData, type Volume } from './save';
 import { SKINS, type SkinId } from './skins';
 import { loadSquad } from '../render/assets';
 import { portraits } from '../render/portraits';
@@ -36,7 +36,7 @@ export class Game {
 
   constructor(private readonly view: View, canvas: HTMLCanvasElement, uiRoot: HTMLElement, private readonly save: SaveData) {
     this.worn = save.skin;
-    this.audio = new GameAudio(save.muted);
+    this.audio = new GameAudio(save.volume);
     this.sim = this.demo();
     this.ui = new Ui(uiRoot, save, this.actions());
     this.input = new Input(canvas, () => 12 / Math.min(this.width, this.height * 0.62));
@@ -72,10 +72,14 @@ export class Game {
         if (got) this.audio.buy();
         return got;
       },
-      toggleSound: () => {
-        this.save.muted = !this.save.muted;
-        this.audio.setMuted(this.save.muted);
+      volume: (kind: keyof Volume, value: number, done: boolean) => {
+        this.save.volume[kind] = value;
+        this.audio.setVolume(this.save.volume);
+        if (!done) return;
         writeSave(this.save);
+        // Ukázka nové hlasitosti; hudba v menu ani v pauze nehraje.
+        if (kind === 'sound') this.audio.buy();
+        else this.audio.previewMusic();
       },
     };
   }
