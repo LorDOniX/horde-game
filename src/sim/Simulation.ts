@@ -31,6 +31,7 @@ import {
   type BossSkill,
   type EnemyId,
   type GateKind,
+  type ObstacleKind,
   type PowerId,
   type UnitId,
   type UnitLevels,
@@ -137,6 +138,17 @@ export interface Crate {
   hitAt: number;
 }
 
+export interface Obstacle {
+  id: number;
+  kind: ObstacleKind;
+  /** Střed napříč silnicí a hrana, která k četě dorazí první. */
+  x: number;
+  z: number;
+  size: number;
+  length: number;
+  warned: boolean;
+}
+
 export type HazardKind = 'rock' | 'ice' | 'charge' | 'quake' | 'beam' | 'poison';
 
 /** Ohlášený zásah do silnice: kruh, nebo pruh přes celou její délku. */
@@ -169,6 +181,8 @@ export type SimEvent =
   | { t: 'gateStep'; x: number; z: number }
   | { t: 'crate'; reward: Reward; x: number; z: number }
   | { t: 'crush'; x: number; z: number }
+  | { t: 'warn'; kind: ObstacleKind }
+  | { t: 'mine'; x: number; z: number }
   | { t: 'boss'; name: string }
   | { t: 'summon' }
   | { t: 'skill'; skill: BossSkill }
@@ -236,6 +250,7 @@ export class Simulation {
   bullets: Bullet[] = [];
   gates: Gate[] = [];
   crates: Crate[] = [];
+  obstacles: Obstacle[] = [];
   hazards: Hazard[] = [];
   events: SimEvent[] = [];
 
@@ -250,6 +265,7 @@ export class Simulation {
   private healAcc = 0;
   private snipeAcc = 0;
   private flameAcc = 0;
+  private readonly warned = new Set<ObstacleKind>();
   private comboLeft = 0;
   private horde = 0;
   private ids = 1;
@@ -273,8 +289,9 @@ export class Simulation {
     this.weapon = level.startWeapon;
     const travel = -SPAWN_Z / level.scrollSpeed;
     this.timeline = level.events
-      .map((event) => ({ event, spawnAt: event.type === 'gates' || event.type === 'crate' ? event.at - travel : event.at }))
+      .map((event) => ({ event, spawnAt: event.type === 'gates' || event.type === 'crate' || event.type === 'obstacle' ? event.at - travel : event.at }))
       .sort((a, b) => a.spawnAt - b.spawnAt);
+    this.gridHead.fill(-1);
     this.spawnDue();
   }
 
@@ -418,6 +435,9 @@ export class Simulation {
             hp: event.hp, maxHp: event.hp, reward: event.reward, hitAt: -9,
           });
           break;
+        case 'obstacle':
+          this.obstacles.push({ id: this.ids++, kind: event.kind, x: event.x, z: SPAWN_Z + head * this.level.scrollSpeed, size: event.size, length: event.length, warned: false });
+          break;
         case 'boss': {
           const w = WEAPONS[this.weapon];
           // Skutečná síla proti jednomu cíli drží délku souboje v rozumných mezích.
@@ -492,11 +512,25 @@ export class Simulation {
 
   // ---------- Pohyb ----------
 
+  /** Kam až smí střed čety; zúžení silnice hranici plynule posune. */
+  bounds(): [number, number] {
+    const edge = { left: -ROAD_HALF, right: ROAD_HALF };
+    for (const o of this.obstacles) {
+      if (o.kind !== 'narrow' || o.z < -4.5 || o.z - o.length > this.rows * SOLDIER_SPACING) continue;
+      const near = Math.min(1, (o.z + 4.5) / 3.8);
+      if (o.x > 0) edge.right = Math.min(edge.right, ROAD_HALF + (o.x - o.size - ROAD_HALF) * near);
+      else edge.left = Math.max(edge.left, -ROAD_HALF + (o.x + o.size + ROAD_HALF) * near);
+    }
+    const center = (edge.left + edge.right) / 2;
+    const reach = Math.max(0.4, (edge.right - edge.left) / 2 - 0.35 - this.halfWidth);
+    return [center - reach, center + reach];
+  }
+
   private moveSquad(dt: number): void {
-    const limit = Math.max(0.4, ROAD_HALF - 0.35 - this.halfWidth);
-    const goal = Math.max(-limit, Math.min(limit, this.targetX));
-    const max = 15 * dt;
-    this.x += Math.max(-max, Math.min(max, (goal - this.x) * Math.min(1, dt * 18)));
+    const [min, max] = this.bounds();
+    const goal = Math.max(min, Math.min(max, this.targetX));
+    const step = 15 * dt;
+    this.x += Math.max(-step, Math.min(step, (goal - this.x) * Math.min(1, dt * 18)));
   }
 
   private moveItems(dt: number): void {
@@ -522,6 +556,74 @@ export class Simulation {
       }
     }
     this.crates = this.crates.filter((c) => c.z < DESPAWN_Z && c.hp > 0);
+    this.moveObstacles(dz);
+  }
+
+  private moveObstacles(dz: number): void {
+    const gone = new Set<number>();
+    for (const o of this.obstacles) {
+      o.z += dz;
+      if (!this.warned.has(o.kind) && o.z > -34) {
+        this.warned.add(o.kind);
+        this.events.push({ t: 'warn', kind: o.kind });
+      }
+      if (o.kind === 'narrow') continue;
+      if (o.kind === 'mine') {
+        if (this.stepsOn(o)) {
+          gone.add(o.id);
+          this.detonate(o);
+        }
+      } else if (o.z > -0.4 && o.z - o.length < this.rows * SOLDIER_SPACING) {
+        const hit = this.standing((x, z) => Math.abs(x - o.x) < o.size + 0.12 && z < o.z + 0.4 && z > o.z - o.length);
+        if (!hit) continue;
+        // Náraz zátaras rozbije, ale odnese to každý, kdo stál v cestě.
+        gone.add(o.id);
+        const inWay = this.standing((x) => Math.abs(x - o.x) < o.size + 0.12);
+        this.events.push({ t: 'crush', x: o.x, z: Math.max(0, o.z - 0.5) });
+        this.loseSoldiers(Math.min(inWay, Math.max(3, Math.ceil(this.soldiers * 0.28))), Math.max(this.x - this.halfWidth, Math.min(this.x + this.halfWidth, o.x)), 0);
+      }
+      if (this.state !== 'running') return;
+    }
+    this.obstacles = this.obstacles.filter((o) => !gone.has(o.id) && o.z - o.length < DESPAWN_Z);
+  }
+
+  /** Kolik vojáků stojí na místech, která vyhovují podmínce. */
+  private standing(test: (x: number, z: number) => boolean): number {
+    const p = { x: 0, z: 0 };
+    let count = 0;
+    for (let i = 0; i < this.soldiers; i++) {
+      this.slot(i, p);
+      if (test(this.x + p.x, p.z)) count++;
+    }
+    return count;
+  }
+
+  private stepsOn(mine: Obstacle): boolean {
+    const z = mine.z - mine.size;
+    if (z > -1.5 && this.standing((sx, sz) => Math.hypot(sx - mine.x, sz - z) < mine.size + 0.12)) return true;
+    return z > -40 && this.enemies.some((e) => e.hp > 0 && Math.hypot(e.x - mine.x, e.z - z) < mine.size + e.radius * 0.6);
+  }
+
+  /** Mina nerozlišuje: vezme kus čety i kus hordy. */
+  private detonate(mine: Obstacle): void {
+    const { x } = mine;
+    const z = mine.z - mine.size;
+    this.events.push({ t: 'mine', x, z }, { t: 'explosion', x, z, radius: 2.3 });
+    for (const e of this.enemies) if (e.hp > 0 && Math.hypot(e.x - x, e.z - z) < 2.3 + e.radius) this.damage(e, e.maxHp * (e.radius > 0.7 ? 0.35 : 1.2), null);
+    const hit = this.standing((sx, sz) => Math.hypot(sx - x, sz - z) < 1.7);
+    this.loseSoldiers(Math.min(hit, Math.max(3, Math.ceil(this.soldiers * 0.2))), x, Math.max(0, z));
+  }
+
+  /** Horda se překážkám vyhýbá, jen miny nevidí. */
+  private steer(e: Enemy, dt: number): void {
+    for (const o of this.obstacles) {
+      if (o.kind === 'mine' || e.z > o.z + 0.6 || e.z < o.z - o.length - 2.5) continue;
+      const need = o.size + e.radius + 0.1 - Math.abs(e.x - o.x);
+      if (need <= 0) continue;
+      // U zúžení vede cesta jen ke středu silnice.
+      const side = o.kind === 'narrow' ? -Math.sign(o.x) : Math.sign(e.x - o.x) || 1;
+      e.x += side * Math.min(need, 7 * dt);
+    }
   }
 
   private moveEnemies(dt: number): void {
@@ -540,6 +642,7 @@ export class Simulation {
       }
       e.x = Math.max(-ROAD_HALF + 0.3, Math.min(ROAD_HALF - 0.3, e.x + e.vx * dt));
       e.vx *= Math.max(0, 1 - dt * 8);
+      if (this.obstacles.length) this.steer(e, dt);
 
       if (e.z + e.radius > front && e.z < this.rows * SOLDIER_SPACING && Math.abs(e.x - this.x) < this.halfWidth + e.radius + 0.25) {
         const def = ENEMIES[e.type];
@@ -919,6 +1022,11 @@ export class Simulation {
   }
 
   private hitItems(b: Bullet, half: number): boolean {
+    for (const o of this.obstacles) {
+      if (o.kind !== 'wreck' || Math.abs(b.x - o.x) > o.size || Math.abs(b.z - o.z + o.length / 2) > half + o.length / 2) continue;
+      this.events.push({ t: 'hit', x: b.x, z: o.z, big: false });
+      return true;
+    }
     for (const gate of this.gates) {
       if (Math.abs(b.z - gate.z) > half + 0.2 || Math.abs(b.x - gate.x) > gate.width / 2) continue;
       gate.hitAt = this.time;
@@ -1026,12 +1134,23 @@ export class Simulation {
     let write = 0;
     for (const e of this.enemies) if (e.hp > 0 && e.z < DESPAWN_Z) this.enemies[write++] = e;
     this.enemies.length = write;
+    // Výbuchy hledají cíle i mimo střelbu, mřížka proto musí odpovídat zbylým nepřátelům.
+    this.buildGrid();
+    this.settleBoss();
+  }
+
+  private settleBoss(): void {
     if (this.boss && this.boss.hp <= 0) {
       this.boss = null;
       this.hazards = [];
       // S bossem padne i zbytek jeho hordy.
-      for (const e of this.enemies) this.kill(e, true);
+      for (const e of this.enemies) {
+        if (e.hp <= 0) continue;
+        e.hp = 0;
+        this.kill(e, true);
+      }
       this.enemies.length = 0;
+      this.buildGrid();
     }
   }
 

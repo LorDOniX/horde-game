@@ -1,17 +1,24 @@
-import { ROAD_HALF, type AbilityId, type GateKind } from './config';
+import { SOLDIER_SPACING, type AbilityId, type GateKind } from './config';
 import type { Simulation } from './Simulation';
 
-/** Nejbližší místo na silnici, kde četu nic nezasáhne; null = teď nic nehrozí. */
-function dodgeTarget(sim: Simulation): number | null {
-  const danger = sim.hazards.filter((h) => (h.kind === 'poison' ? h.z > -7 && h.z < 3 : h.left > 0 && h.left < 1.3));
-  if (!danger.length) return null;
-  const limit = Math.max(0.4, ROAD_HALF - 0.35 - sim.halfWidth);
-  const overlap = (x: number) => danger.reduce((sum, h) => sum + Math.max(0, h.size + sim.halfWidth + 0.25 - Math.abs(h.x - x)), 0);
-  if (overlap(sim.x) === 0) return overlap(sim.targetX) === 0 ? null : sim.x;
+/** Upraví cíl tak, aby četa nestála v zásahu ani v cestě překážce a neprojížděla skrz ni. */
+function avoid(sim: Simulation, wanted: number): number {
+  const depth = sim.rows * SOLDIER_SPACING;
+  const danger: { x: number; size: number; near: boolean }[] = sim.hazards
+    .filter((h) => (h.kind === 'poison' ? h.z > -7 && h.z < 3 : h.left > 0 && h.left < 1.3))
+    .map((h) => ({ x: h.x, size: h.size, near: false }));
+  for (const o of sim.obstacles) if (o.kind !== 'narrow' && o.z > -8 && o.z - o.length < depth) danger.push({ x: o.x, size: o.size, near: o.z > -3 });
+  if (!danger.length) return wanted;
+  const [min, max] = sim.bounds();
+  const room = sim.halfWidth + 0.25;
   let best = sim.x;
   let bestCost = Infinity;
-  for (let x = -limit; x <= limit; x += 0.3) {
-    const cost = overlap(x) * 10 + Math.abs(x - sim.x);
+  for (let x = min; x <= max; x += 0.2) {
+    let cost = Math.abs(x - wanted) + Math.abs(x - sim.x) * 0.5;
+    for (const d of danger) {
+      cost += Math.max(0, d.size + room - Math.abs(d.x - x)) * 20;
+      if (d.near && (d.x - x) * (d.x - sim.x) < 0) cost += 30;
+    }
     if (cost < bestCost) [best, bestCost] = [x, cost];
   }
   return best;
@@ -19,8 +26,10 @@ function dodgeTarget(sim: Simulation): number | null {
 
 /** Jednoduchý hráč: hraje ukázku v menu a v testech hlídá, že jde levely projít. */
 export function botTarget(sim: Simulation): number {
-  const dodge = dodgeTarget(sim);
-  if (dodge !== null) return dodge;
+  return avoid(sim, wantedTarget(sim));
+}
+
+function wantedTarget(sim: Simulation): number {
   const arrival = (z: number) => -z / sim.level.scrollSpeed;
 
   let threat = null as { x: number; z: number } | null;
@@ -30,7 +39,7 @@ export function botTarget(sim: Simulation): number {
     if (e.z < 0 && (!threat || e.z > threat.z)) threat = e;
   }
 
-  // 2. Brána těsně před četou: projít nejlepší, nebo se vyhnout.
+  // 1. Brána těsně před četou: projít nejlepší, nebo se vyhnout.
   const next = sim.gates.filter((g) => g.z < 0).sort((a, b) => b.z - a.z);
   if (next.length) {
     const pair = next.filter((g) => g.group === next[0].group);
@@ -43,11 +52,11 @@ export function botTarget(sim: Simulation): number {
     if (t < 4 && (!threat || threat.z < -17 || near < 4)) return best.x;
   }
 
-  // 3. Sud, dokud se dá stihnout.
+  // 2. Sud, dokud se dá stihnout.
   const crate = sim.crates.filter((c) => c.z < -1.5).sort((a, b) => b.z - a.z)[0];
   if (crate && arrival(crate.z) < 5.5 && arrival(crate.z) > 0.7 && (!threat || threat.z < -15 || near < 4)) return crate.x;
 
-  // 4. Jinak střílet do hordy.
+  // 3. Jinak střílet do hordy.
   if (threat && threat.z > -42) return threat.x;
   if (sim.boss) return sim.boss.x;
   return next[0]?.x ?? crate?.x ?? -2.5;

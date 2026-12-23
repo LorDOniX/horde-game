@@ -94,6 +94,15 @@ export const SKILL_HINTS: Record<BossSkill, string> = {
   poison: 'Vyhni se jedu!',
 };
 
+/** Zátaras se musí objet, mina vybuchne pod kýmkoli, zúžení zavře kus silnice. */
+export type ObstacleKind = 'wreck' | 'mine' | 'narrow';
+export const OBSTACLE_FROM: Record<ObstacleKind, number> = { wreck: 3, mine: 4, narrow: 5 };
+export const OBSTACLE_HINTS: Record<ObstacleKind, string> = {
+  wreck: 'Objeď zátaras!',
+  mine: 'Pozor, miny!',
+  narrow: 'Silnice se zužuje!',
+};
+
 export type GateKind = 'soldiers' | 'multiply' | 'damage' | 'rate' | 'pierce' | 'multishot';
 export type PowerId = 'airstrike' | 'freeze' | 'shield' | 'rage';
 
@@ -150,12 +159,12 @@ export type AbilityId = 'freeze' | 'airstrike';
 
 export const ABILITIES: Record<AbilityId, { cost: number }> = { freeze: { cost: 50 }, airstrike: { cost: 100 } };
 /** Energie za celou pobitou hordu a za hordu přivolanou bossem. */
-export const HORDE_ENERGY = 21;
+export const HORDE_ENERGY = 15;
 export const SUMMON_ENERGY = 9;
 
 /** Zabití v řadě: kolik sekund smí uplynout mezi dvěma zabitími. */
 export const COMBO_WINDOW = 2;
-export const COMBO_STEPS = [50, 100, 200, 400, 800, 1600];
+export const COMBO_STEPS = [100, 200, 400, 800, 1600];
 
 export type UpgradeId = 'squad' | 'damage' | 'rate' | 'coins';
 export type Upgrades = Record<UpgradeId, number>;

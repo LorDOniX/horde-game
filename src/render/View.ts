@@ -5,6 +5,8 @@ import type { Hazard, HazardKind, SimEvent, Simulation } from '../sim/Simulation
 import { loadGltf, type Assets } from './assets';
 import { Environment } from './environment';
 import { CrateView, GateView } from './items';
+import { ObstacleView, loadObstacles, type ObstacleModels } from './obstacles';
+import { THEMES } from './themes';
 import { Particles } from './particles';
 import { Crowd } from './vat';
 
@@ -98,6 +100,8 @@ export class View {
   private readonly environments = new Map<EnvironmentId, Environment>();
   private readonly gates = new Map<number, GateView>();
   private readonly crates = new Map<number, CrateView>();
+  private readonly obstacles = new Map<number, ObstacleView>();
+  private readonly obstacleModels = new Map<EnvironmentId, ObstacleModels>();
   private corpses: Corpse[] = [];
   private readonly soldierPos: { x: number; z: number }[] = [];
   private shown = 0;
@@ -311,8 +315,10 @@ export class View {
   async setEnvironment(id: EnvironmentId): Promise<void> {
     let env = this.environments.get(id);
     if (!env) {
-      env = await Environment.create(id);
+      const [created, models] = await Promise.all([Environment.create(id), loadObstacles(THEMES[id])]);
+      env = created;
       this.environments.set(id, env);
+      this.obstacleModels.set(id, models);
     }
     if (this.environment) this.scene.remove(this.environment.group);
     this.environment = env;
@@ -333,6 +339,8 @@ export class View {
   begin(): void {
     for (const g of this.gates.values()) this.removeView(g);
     for (const c of this.crates.values()) this.removeView(c);
+    for (const o of this.obstacles.values()) this.removeView(o);
+    this.obstacles.clear();
     this.gates.clear();
     this.crates.clear();
     this.corpses = [];
@@ -344,7 +352,7 @@ export class View {
     for (const r of this.rings) r.age = r.life;
   }
 
-  private removeView(v: GateView | CrateView): void {
+  private removeView(v: GateView | CrateView | ObstacleView): void {
     this.scene.remove(v.group);
     v.dispose();
   }
@@ -421,6 +429,10 @@ export class View {
         case 'shieldBroken':
           this.shake = Math.max(this.shake, 0.4);
           this.particles.burst(e.x, 2.4, e.z, 40, { color: [0xa8ecff, 0xffffff, 0x5cc4f2], speed: 9, size: 0.4, life: 0.8, gravity: 12, up: 1 });
+          break;
+        case 'mine':
+          this.shake = Math.max(this.shake, 0.55);
+          this.particles.burst(e.x, 0.2, e.z, 18, { color: [0x5d5470, 0x837a96, 0xffa63c], speed: 7, size: 0.4, life: 0.7, gravity: 13, up: 1.6 });
           break;
         case 'boss':
           this.shake = 0.6;
@@ -701,7 +713,17 @@ export class View {
       }
       view.update(c, sim.time);
     }
-    for (const map of [this.gates, this.crates] as Map<number, GateView | CrateView>[]) {
+    for (const o of sim.obstacles) {
+      alive.add(o.id);
+      let view = this.obstacles.get(o.id);
+      if (!view) {
+        view = new ObstacleView(o, this.obstacleModels.get(sim.level.environment)!);
+        this.obstacles.set(o.id, view);
+        this.scene.add(view.group);
+      }
+      view.update(o, sim.time);
+    }
+    for (const map of [this.gates, this.crates, this.obstacles] as Map<number, GateView | CrateView | ObstacleView>[]) {
       for (const [id, view] of map) {
         if (alive.has(id)) continue;
         this.removeView(view);

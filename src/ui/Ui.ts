@@ -1,4 +1,4 @@
-import { ABILITIES, POWERS, SKILL_HINTS, UNITS, UNIT_MAX_LEVEL, UNIT_ORDER, UPGRADES, WEAPONS, unitCost, unitEffect, upgradeCost, type AbilityId, type GateKind, type PowerId, type UnitId, type UpgradeId } from '../sim/config';
+import { ABILITIES, OBSTACLE_HINTS, POWERS, SKILL_HINTS, UNITS, UNIT_MAX_LEVEL, UNIT_ORDER, UPGRADES, WEAPONS, unitCost, unitEffect, upgradeCost, type AbilityId, type GateKind, type PowerId, type UnitId, type UpgradeId } from '../sim/config';
 import { ENVIRONMENT_NAMES, bossFor, environmentFor } from '../sim/levels';
 import type { SimEvent, Simulation } from '../sim/Simulation';
 import { canVibrate } from '../core/haptics';
@@ -95,7 +95,7 @@ export class Ui {
   private readonly count = el('div', 'count');
   /** Počty nepřátel nad hordami, podle čísla hordy. */
   private readonly hordes = new Map<number, HTMLElement>();
-  /** Oznámení o splněných úkolech, čekají ve frontě pod lištou. */
+  /** Oznámení o splněných úkolech, vlevo dole nad zbraní. */
   private readonly news = el('div', 'news');
   private readonly danger = el('div', 'danger');
   private readonly hint = el('div', 'hint', 'Táhni prstem doleva a doprava.<br>Vlevo střílej hordu, vpravo sbírej bonusy.');
@@ -138,6 +138,7 @@ export class Ui {
       squad.append(chip);
     }
     this.status.append(squad);
+    this.status.prepend(this.news);
     const buttons = el('div', 'abilities');
     for (const id of ['freeze', 'airstrike'] as AbilityId[]) {
       const b = el('button', `ability ${id}`);
@@ -155,7 +156,7 @@ export class Ui {
       buttons.append(b);
     }
     this.combo.hidden = true;
-    this.hud.append(this.danger, top, this.bossBox, this.hint, this.count, this.combo, this.news, this.status, buttons);
+    this.hud.append(this.danger, top, this.bossBox, this.hint, this.count, this.combo, this.status, buttons);
     this.hud.hidden = true;
     root.append(this.hud);
   }
@@ -258,6 +259,7 @@ export class Ui {
         const r = e.reward;
         this.toast(r.type === 'weapon' ? `${WEAPONS[r.weapon].name}!` : r.type === 'power' ? `${POWERS[r.power].name}!` : r.type === 'unit' ? `${UNITS[r.unit].name} ${UNITS[r.unit].about}` : `+${soldiersText(r.count)}`, 'gold', r.type === 'unit');
       } else if (e.t === 'boss') this.toast(e.name, 'bad');
+      else if (e.t === 'warn') this.toast(OBSTACLE_HINTS[e.kind], 'bad');
       else if (e.t === 'skill') this.toast(SKILL_HINTS[e.skill], 'bad');
       else if (e.t === 'ability') this.toast(`${POWERS[e.ability].name}!`, 'gold');
       else if (e.t === 'combo') this.toast(`${e.count} v řadě!`, 'gold');
@@ -274,7 +276,8 @@ export class Ui {
     const note = el('div', 'done', ICON.check);
     note.append(text);
     note.addEventListener('animationend', () => note.remove());
-    this.news.append(note);
+    // Víc najednou by zakrývalo četu, všechny hráč uvidí ve výsledku.
+    this.news.replaceChildren(note);
   }
 
   private toast(text: string, kind: string, small = false): void {

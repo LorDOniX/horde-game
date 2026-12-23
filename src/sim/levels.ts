@@ -3,12 +3,15 @@ import {
   BOSS_SKILLS,
   ENEMIES,
   MAX_SOLDIERS,
+  OBSTACLE_FROM,
+  ROAD_HALF,
   UNITS,
   WEAPON_ORDER,
   weaponDps,
   type BossSkill,
   type EnemyId,
   type GateKind,
+  type ObstacleKind,
   type PowerId,
   type UnitId,
   type WeaponId,
@@ -49,6 +52,8 @@ export type LevelEvent =
   /** `at` u bran a sudů je čas, kdy dorazí k četě. */
   | { type: 'gates'; at: number; gates: GateSpec[]; stepCost: number }
   | { type: 'crate'; at: number; hp: number; reward: Reward }
+  /** Překážka na silnici; `size` je polovina šířky, `length` délka po směru jízdy. */
+  | { type: 'obstacle'; at: number; kind: ObstacleKind; x: number; size: number; length: number }
   | { type: 'boss'; at: number; enemy: 'miniboss' | 'boss'; hp: number; name: string; minionHpScale: number; skills: BossSkill[]; power: number; seconds: number };
 
 export interface LevelConfig {
@@ -91,7 +96,7 @@ function expectedUpgrades(level: number): { damage: number; rate: number; squad:
 
 /** Podíl teoretické palebné síly, který musí hráč opravdu využít. */
 export function difficulty(level: number): number {
-  return 0.26 + 0.52 * (1 - Math.exp(-(level - 1) / 14));
+  return 0.26 + 0.7 * (1 - Math.exp(-(level - 1) / 14));
 }
 
 function waveGroups(rng: Rng, level: number, budget: number, progress: number): { groups: { enemy: EnemyId; count: number }[]; hpScale: number } {
@@ -138,12 +143,59 @@ export function createEndless(level: number, seed: number): LevelConfig {
   return build(level, seed);
 }
 
+/** Každé prostředí má jiné překážky častěji. */
+const OBSTACLE_MIX: Record<EnvironmentId, Record<ObstacleKind, number>> = {
+  bridge: { wreck: 2, mine: 0, narrow: 2 },
+  city: { wreck: 3, mine: 1, narrow: 2 },
+  desert: { wreck: 1, mine: 4, narrow: 1 },
+  snow: { wreck: 3, mine: 2, narrow: 1 },
+  space: { wreck: 1, mine: 3, narrow: 2 },
+  jungle: { wreck: 2, mine: 1, narrow: 3 },
+};
+
+/** Rozmístí překážky do mezer mezi bonusy, aby žádný nezakryly. */
+function addObstacles(events: LevelEvent[], rng: Rng, level: number, environment: EnvironmentId, until: number, scrollSpeed: number): void {
+  const mix = OBSTACLE_MIX[environment];
+  const kinds = (Object.keys(mix) as ObstacleKind[]).filter((k) => level >= OBSTACLE_FROM[k] && mix[k] > 0);
+  if (!kinds.length) return;
+  const items = events.filter((e) => e.type === 'gates' || e.type === 'crate').map((e) => e.at).sort((a, b) => a - b);
+  const bosses = events.filter((e) => e.type === 'boss').map((e) => e.at);
+  const chance = 0.32 + Math.min(0.24, level * 0.015);
+  let last: ObstacleKind | null = null;
+  for (let i = 1; i < items.length; i++) {
+    const [from, to] = [items[i - 1], items[i]];
+    // Souboj s bossem má vlastní nástrahy.
+    if (from < 9 || to > until || bosses.some((b) => to > b - 2 && from < b + 30)) continue;
+    if (!rng.chance(chance)) continue;
+    const options = kinds.filter((k) => k !== last || kinds.length === 1);
+    let roll = rng.next() * options.reduce((sum, k) => sum + mix[k], 0);
+    const kind = options.find((k) => (roll -= mix[k]) < 0) ?? options[0];
+    last = kind;
+    const at = (from + to) / 2;
+    const side = rng.chance(0.5) ? 1 : -1;
+    if (kind === 'narrow') {
+      const length = 9;
+      events.push({ type: 'obstacle', kind, at: at - length / scrollSpeed / 2, x: side * (ROAD_HALF - 1.6), size: 1.6, length });
+    } else if (kind === 'mine') {
+      const count = level >= 10 ? 4 : 3;
+      // Vedle řady min se vždycky vejde i nejširší četa.
+      const center = side * rng.range(((count - 1) / 2) * 1.45 + 0.4, 3.5);
+      for (let k = 0; k < count; k++) events.push({ type: 'obstacle', kind, at: at + rng.range(-0.18, 0.18), x: center + (k - (count - 1) / 2) * 1.45, size: 0.42, length: 0.84 });
+    } else {
+      // Dvojice stojí u krajů a projíždí se mezi nimi středem.
+      const pair = level >= 8 && rng.chance(0.35);
+      events.push({ type: 'obstacle', kind, at, x: side * (pair ? 4.7 : rng.range(1.3, 4.4)), size: 1.15, length: 2 });
+      if (pair) events.push({ type: 'obstacle', kind, at: at + 0.2, x: -side * 4.7, size: 1.15, length: 2 });
+    }
+  }
+}
+
 function build(level: number, seed: number | null): LevelConfig {
   const endless = seed !== null;
   const rng = new Rng(endless ? seed : level * 7919 + 17);
   const environment = endless ? rng.pick(ENVIRONMENTS) : environmentFor(level);
   // V nekonečném režimu obtížnost roste s časem, dokud četa nepadne.
-  const diffAt = (at: number) => (endless ? 0.26 + difficulty(level) * 0.25 + Math.max(0, at) / 340 : difficulty(level));
+  const diffAt = (at: number) => (endless ? 0.2 + difficulty(level) * 0.2 + Math.max(0, at) / 230 + Math.pow(Math.max(0, at) / 200, 3) : difficulty(level));
   const duration = endless ? 1200 : Math.min(52 + level * 3, 95);
   const climax = endless ? 110 : duration;
   const boss = endless ? null : bossFor(level);
@@ -308,6 +360,8 @@ function build(level: number, seed: number | null): LevelConfig {
     addWave(duration + 3, 1.8);
   } else if (boss) addBoss(duration + 3, boss, bossSkills(level, boss));
 
+  // Vlastní generátor, aby překážky nezměnily bonusy ani hordy v levelu.
+  addObstacles(events, new Rng(level * 6151 + (seed ?? 0) + 5), level, environment, duration, scrollSpeed);
   events.sort((a, b) => a.at - b.at);
   return { id: level, environment, endless, scrollSpeed, duration, startWeapon: WEAPON_ORDER[startTier], boss, events };
 }

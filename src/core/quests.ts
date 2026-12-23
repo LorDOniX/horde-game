@@ -57,7 +57,7 @@ const POOL: { metric: Metric; targets: number[]; from: number }[] = [
   { metric: 'exploders', targets: [15, 30], from: 6 },
   { metric: 'giants', targets: [5, 10], from: 8 },
   { metric: 'perfect', targets: [1, 2], from: 3 },
-  { metric: 'combo', targets: [60, 100], from: 4 },
+  { metric: 'combo', targets: [150, 300], from: 4 },
   { metric: 'meters', targets: [400, 700], from: 5 },
   { metric: 'cleanBosses', targets: [1], from: 6 },
 ];
@@ -90,7 +90,7 @@ export const ACHIEVEMENTS: { metric: Metric; name: string; tiers: number[] }[] =
   { metric: 'bosses', name: 'Lovec bossů', tiers: [3, 15, 50, 150] },
   { metric: 'cleanBosses', name: 'Nedotknutelný', tiers: [1, 5, 20] },
   { metric: 'perfect', name: 'Hvězdář', tiers: [3, 10, 25, 50] },
-  { metric: 'combo', name: 'V rytmu', tiers: [50, 150, 400] },
+  { metric: 'combo', name: 'V rytmu', tiers: [100, 400, 1000] },
   { metric: 'squad', name: 'Velitel', tiers: [30, 60, 100] },
   { metric: 'meters', name: 'Maratonec', tiers: [500, 1500, 3000] },
   { metric: 'abilities', name: 'Pohotovost', tiers: [10, 50, 200] },

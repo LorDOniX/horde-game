@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ABILITIES, BOSS_SKILLS, MAX_SOLDIERS, NO_TRAINING, NO_UPGRADES, unitBoost, type BossSkill, type UnitLevels, type Upgrades } from '../src/sim/config';
+import { ABILITIES, BOSS_SKILLS, MAX_SOLDIERS, NO_TRAINING, NO_UPGRADES, unitBoost, type BossSkill, type ObstacleKind, type UnitLevels, type Upgrades } from '../src/sim/config';
 import { bossFor, createEndless, createLevel, type GateSpec } from '../src/sim/levels';
 import { Simulation } from '../src/sim/Simulation';
 import { botTarget } from '../src/sim/bot';
@@ -195,5 +195,93 @@ describe('specialista od začátku', () => {
     expect(sim.units.sniper).toBe(1);
     expect(sim.soldiers).toBe(2);
     expect(unitBoost('sniper', 4)).toBeGreaterThan(unitBoost('sniper', 1));
+  });
+});
+
+describe('překážky', () => {
+  const empty = (soldiers = 60) => {
+    const sim = new Simulation({ ...createLevel(6), events: [] }, NO_UPGRADES);
+    sim.soldiers = soldiers;
+    return sim;
+  };
+  const put = (sim: Simulation, kind: ObstacleKind, x: number, z: number, size: number, length: number) => sim.obstacles.push({ id: 900 + sim.obstacles.length, kind, x, z, size, length, warned: false });
+  const run = (sim: Simulation, seconds: number) => {
+    for (let i = 0; i < seconds * 60; i++) sim.step(DT);
+  };
+
+  it('v levelech nezakrývají bonusy a nechodí při bossovi', () => {
+    for (let n = 1; n <= 40; n++) {
+      const { events, duration, scrollSpeed } = createLevel(n);
+      const items = events.filter((e) => e.type === 'gates' || e.type === 'crate');
+      for (const o of events) {
+        if (o.type !== 'obstacle') continue;
+        expect(n).toBeGreaterThanOrEqual(3);
+        expect(o.at).toBeLessThan(duration);
+        for (const i of items) expect(i.at < o.at - 0.5 || i.at > o.at + o.length / scrollSpeed + 0.2).toBe(true);
+      }
+    }
+  });
+
+  it('vždy se dá projet i s plnou četou', () => {
+    const half = new Simulation(createLevel(1), NO_UPGRADES);
+    half.soldiers = MAX_SOLDIERS;
+    const need = half.halfWidth;
+    for (let n = 3; n <= 40; n++) {
+      const list = createLevel(n).events.filter((e) => e.type === 'obstacle' && e.kind !== 'narrow') as { at: number; x: number; size: number }[];
+      for (const o of list) {
+        const row = list.filter((p) => Math.abs(p.at - o.at) < 1);
+        let free = false;
+        for (let x = -5.65 + need; x <= 5.65 - need; x += 0.05) free ||= row.every((p) => Math.abs(p.x - x) > p.size + need + 0.1);
+        expect(free).toBe(true);
+      }
+    }
+  });
+
+  it('zátaras zastaví střely a bere jen vojáky, kteří do něj narazí', () => {
+    const sim = empty();
+    put(sim, 'wreck', 4, -6, 1.15, 2);
+    sim.targetX = -3;
+    run(sim, 3);
+    expect(sim.soldiers).toBe(60);
+    put(sim, 'wreck', -3, -4, 1.15, 2);
+    run(sim, 2);
+    expect(sim.soldiers).toBeLessThan(60);
+    expect(sim.soldiers).toBeGreaterThan(40);
+  });
+
+  it('mina vezme četu i hordu', () => {
+    const sim = empty();
+    put(sim, 'mine', 0, -3, 0.42, 0.84);
+    run(sim, 1.5);
+    expect(sim.soldiers).toBeLessThan(60);
+    expect(sim.obstacles).toHaveLength(0);
+  });
+
+  it('zúžení četu odtlačí a pak ji pustí', () => {
+    const sim = empty(100);
+    put(sim, 'narrow', 4.4, -8, 1.6, 9);
+    sim.targetX = 5;
+    let least = 9;
+    for (let i = 0; i < 60 * 5; i++) {
+      sim.step(DT);
+      const o = sim.obstacles[0];
+      if (o && o.z > 0 && o.z - o.length < 0) least = Math.min(least, 2.8 - (sim.x + sim.halfWidth));
+    }
+    expect(least).toBeGreaterThan(0);
+    expect(sim.x).toBeGreaterThan(2.5);
+    expect(sim.soldiers).toBe(100);
+  });
+
+  it('schopnost mezi kroky zvládne i řetězové výbuchy', () => {
+    const sim = new Simulation(createLevel(9), { squad: 20, damage: 9, rate: 9, coins: 0 });
+    for (let i = 0; i < 60 * 60 && sim.state === 'running'; i++) {
+      sim.soldiers = Math.max(60, sim.soldiers);
+      sim.step(DT);
+      if (i % 40 === 0) {
+        sim.energy = 100;
+        expect(sim.useAbility('airstrike')).toBe(true);
+      }
+    }
+    expect(sim.kills).toBeGreaterThan(100);
   });
 });

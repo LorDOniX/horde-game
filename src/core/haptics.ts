@@ -11,7 +11,7 @@ export function vibrateFor(events: SimEvent[]): void {
   for (const e of events) {
     if (e.t === 'kill' && (e.enemy === 'boss' || e.enemy === 'miniboss')) length = 260;
     else if (e.t === 'ability') length = Math.max(length, 90);
-    else if (e.t === 'crush' || e.t === 'shieldBroken') length = Math.max(length, 70);
+    else if (e.t === 'crush' || e.t === 'mine' || e.t === 'shieldBroken') length = Math.max(length, 70);
     else if (e.t === 'soldierLost') length = Math.max(length, Math.min(60, 18 + e.count * 4));
   }
   const now = performance.now();
