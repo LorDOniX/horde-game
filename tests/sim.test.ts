@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ABILITIES, BOSS_SKILLS, MAX_SOLDIERS, NO_UPGRADES, type BossSkill, type Upgrades } from '../src/sim/config';
+import { ABILITIES, BOSS_SKILLS, MAX_SOLDIERS, NO_TRAINING, NO_UPGRADES, unitBoost, type BossSkill, type UnitLevels, type Upgrades } from '../src/sim/config';
 import { bossFor, createEndless, createLevel, type GateSpec } from '../src/sim/levels';
 import { Simulation } from '../src/sim/Simulation';
 import { botTarget } from '../src/sim/bot';
@@ -184,5 +184,16 @@ describe('schopnosti a série', () => {
     expect(sim.energy).toBeCloseTo(before - ABILITIES.freeze.cost);
     expect(sim.powers.freeze).toBeGreaterThan(0);
     expect(sim.bestCombo).toBeGreaterThan(1);
+  });
+});
+
+describe('specialista od začátku', () => {
+  it('jde s četou jen najatý a vylepšený pálí víc', () => {
+    const team = (training: UnitLevels) => new Simulation(createLevel(5), NO_UPGRADES, { training, starter: 'sniper' });
+    expect(team(NO_TRAINING).units.sniper).toBe(0);
+    const sim = team({ ...NO_TRAINING, sniper: 1 });
+    expect(sim.units.sniper).toBe(1);
+    expect(sim.soldiers).toBe(2);
+    expect(unitBoost('sniper', 4)).toBeGreaterThan(unitBoost('sniper', 1));
   });
 });

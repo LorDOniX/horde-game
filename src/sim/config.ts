@@ -112,6 +112,30 @@ export const UNITS: Record<UnitId, { name: string; about: string; max: number; f
   sniper: { name: 'Odstřelovač', about: 'míří na nejsilnější', max: 4, fromLevel: 3 },
   flamer: { name: 'Plamenometčík', about: 'pálí vše zblízka', max: 4, fromLevel: 4 },
 };
+/** Trvalá úroveň specialisty: 0 = nenajatý, od úrovně 1 může jít s četou už od startu. */
+export type UnitLevels = Record<UnitId, number>;
+export const NO_TRAINING: UnitLevels = { medic: 0, sniper: 0, flamer: 0 };
+export const UNIT_MAX_LEVEL = 6;
+
+/** O kolik je specialista lepší s každou úrovní nad první. */
+const UNIT_GAIN: Record<UnitId, number> = { medic: 0.2, sniper: 0.3, flamer: 0.25 };
+
+export function unitBoost(id: UnitId, level: number): number {
+  return 1 + Math.max(0, level - 1) * UNIT_GAIN[id];
+}
+
+export function unitCost(id: UnitId, level: number): number {
+  const base = { medic: 140, sniper: 180, flamer: 220 }[id];
+  return Math.round((base * Math.pow(1.75, level)) / 10) * 10;
+}
+
+/** Účinek specialisty na dané úrovni slovy. */
+export function unitEffect(id: UnitId, level: number): string {
+  const boost = unitBoost(id, level);
+  if (id === 'medic') return `voják zpět za ${(MEDIC_EVERY / boost).toFixed(1).replace('.', ',')} s`;
+  return id === 'sniper' ? `rána za ${Math.round(SNIPER_POWER * boost)} vojáků` : `plamen +${Math.round((boost - 1) * 100)} %`;
+}
+
 export const UNIT_ORDER: UnitId[] = ['flamer', 'sniper', 'medic'];
 
 export const MEDIC_EVERY = 3.4;

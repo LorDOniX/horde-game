@@ -49,8 +49,13 @@ export function settle(save: SaveData, sim: Simulation): Outcome {
   return out;
 }
 
-function dayKey(date: Date): string {
+export function dayKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+/** Denní odměny rostou s postupem hráče. */
+export function dayScale(save: SaveData): number {
+  return 1 + (save.unlocked - 1) * 0.15;
 }
 
 export interface DailyState {
@@ -65,7 +70,7 @@ export function dailyState(save: SaveData, now = new Date()): DailyState {
   const yesterday = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
   const ready = save.daily.last < today;
   const streak = ready ? (save.daily.last === yesterday ? save.daily.streak : 0) : save.daily.streak - 1;
-  const scale = 1 + (save.unlocked - 1) * 0.15;
+  const scale = dayScale(save);
   return { ready, day: streak % DAILY.length, rewards: DAILY.map((r) => Math.round((r * scale) / 10) * 10) };
 }
 

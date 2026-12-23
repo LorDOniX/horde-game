@@ -1,10 +1,12 @@
-import { ABILITIES, POWERS, SKILL_HINTS, UNITS, UNIT_ORDER, UPGRADES, WEAPONS, upgradeCost, type AbilityId, type GateKind, type PowerId, type UnitId, type UpgradeId } from '../sim/config';
+import { ABILITIES, POWERS, SKILL_HINTS, UNITS, UNIT_MAX_LEVEL, UNIT_ORDER, UPGRADES, WEAPONS, unitCost, unitEffect, upgradeCost, type AbilityId, type GateKind, type PowerId, type UnitId, type UpgradeId } from '../sim/config';
 import { ENVIRONMENT_NAMES, bossFor, environmentFor } from '../sim/levels';
 import type { SimEvent, Simulation } from '../sim/Simulation';
 import { canVibrate } from '../core/haptics';
+import { achievements, questReward, questText, waiting, type Metric, type Quest } from '../core/quests';
 import { ENDLESS_FROM, STAR_SHARE, dailyState, starsOf, type Outcome } from '../core/progress';
 import type { SaveData, Volume } from '../core/save';
 import { SKINS, SKIN_ORDER, type SkinId } from '../core/skins';
+import { UNIT_LOOKS } from '../render/assets';
 import { gateValue } from '../render/items';
 import { drawPowerIcon } from '../render/labels';
 
@@ -14,7 +16,9 @@ const ICON = {
   star: `<svg viewBox="0 0 24 24"><path d="${STAR}"/></svg>`,
   endless: '<svg viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="4.2" stroke-linecap="round"><path d="M16 12c-3-5-5-6.5-8-6.5a6.5 6.5 0 000 13c3 0 5-1.5 8-6.5s5-6.5 8-6.5a6.5 6.5 0 010 13c-3 0-5-1.5-8-6.5z"/></svg>',
   shirt: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8.5 2.5L1.5 6l2.300 5.300 2.700-1V21.5h11V10.300l2.700 1L22.5 6l-7-3.5a3.600 3.600 0 01-7 0z"/></svg>',
+  medal: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 1.500h6l2 5 2-5h6l-4.500 8.500h-7z"/><path fill-rule="evenodd" d="M12 8.500a7 7 0 100 14 7 7 0 000-14zm0 3l1.300 2.600 2.900.4-2.100 2 .5 2.900-2.600-1.400-2.600 1.400.5-2.900-2.100-2 2.900-.4z"/></svg>',
   gift: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 7h20v5H2zM3.5 13.5h7.300V22H3.5zM13.200 13.5h7.300V22h-7.300z"/><path d="M12 7C9 7 5.5 6 5.5 3.800 5.5 1 10.5 1.5 12 7zm0 0c3 0 6.5-1 6.5-3.200C18.5 1 13.5 1.5 12 7z" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4.500" stroke-linecap="round" stroke-linejoin="round"><path d="M4.500 12.500l5 5 10-11"/></svg>',
   pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg>',
   left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
   right: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
@@ -30,10 +34,15 @@ export interface UiActions {
   play(level: number): void;
   endless(): void;
   ability(id: AbilityId): void;
+  train(id: UnitId): void;
+  starter(id: UnitId | null): void;
   skin(id: SkinId): Promise<void>;
   portraits(): Promise<Map<string, string>>;
-  /** Vyzvedne denní odměnu a vrátí počet mincí. */
-  claim(): number;
+  claim(): void;
+  claimQuest(index: number): void;
+  claimAchievement(metric: Metric): void;
+  /** Dnešní úkoly; po půlnoci připraví nové. */
+  quests(): Quest[];
   pause(): void;
   resume(): void;
   menu(): void;
@@ -57,6 +66,8 @@ function starRow(count: number, className = ''): HTMLElement {
   [...row.children].forEach((s, i) => s.classList.toggle('on', i < count));
   return row;
 }
+
+const EMPTY_PICTURE = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 
 const number = (n: number) => n.toLocaleString('cs');
 
@@ -84,6 +95,8 @@ export class Ui {
   private readonly count = el('div', 'count');
   /** Počty nepřátel nad hordami, podle čísla hordy. */
   private readonly hordes = new Map<number, HTMLElement>();
+  /** Oznámení o splněných úkolech, čekají ve frontě pod lištou. */
+  private readonly news = el('div', 'news');
   private readonly danger = el('div', 'danger');
   private readonly hint = el('div', 'hint', 'Táhni prstem doleva a doprava.<br>Vlevo střílej hordu, vpravo sbírej bonusy.');
   private readonly powers = new Map<PowerId, HTMLElement>();
@@ -142,7 +155,7 @@ export class Ui {
       buttons.append(b);
     }
     this.combo.hidden = true;
-    this.hud.append(this.danger, top, this.bossBox, this.hint, this.count, this.combo, this.status, buttons);
+    this.hud.append(this.danger, top, this.bossBox, this.hint, this.count, this.combo, this.news, this.status, buttons);
     this.hud.hidden = true;
     root.append(this.hud);
   }
@@ -157,6 +170,7 @@ export class Ui {
     this.hint.hidden = sim.level.id > 2 || sim.level.endless;
     this.shownCount = -1;
     this.toastEl?.remove();
+    this.news.replaceChildren();
     for (const node of this.hordes.values()) node.remove();
     this.hordes.clear();
     this.count.className = 'count';
@@ -254,6 +268,13 @@ export class Ui {
         this.danger.classList.add('on');
       }
     }
+  }
+
+  completed(text: string): void {
+    const note = el('div', 'done', ICON.check);
+    note.append(text);
+    note.addEventListener('animationend', () => note.remove());
+    this.news.append(note);
   }
 
   private toast(text: string, kind: string, small = false): void {
@@ -415,8 +436,12 @@ export class Ui {
     const endless = tile(ICON.endless, 'Nekonečno', !open ? `od levelu ${ENDLESS_FROM}` : this.save.best ? `${number(this.save.best)} m` : 'nový režim', () => this.actions.endless());
     endless.disabled = !open;
     tile(ICON.shirt, 'Postavy', `${this.save.skins.length} z ${SKIN_ORDER.length}`, () => this.showSkins(level));
-    const daily = dailyState(this.save);
-    tile(ICON.gift, 'Odměna', daily.ready ? 'vyzvedni si' : 'zase zítra', () => this.showDaily(level)).classList.toggle('ready', daily.ready);
+    const starter = this.save.starter;
+    tile(ICON.medal, 'Specialisté', starter ? UNITS[starter].name : 'vyber si', () => this.showUnits(level));
+    const quests = this.actions.quests();
+    const ready = waiting(this.save) + (dailyState(this.save).ready ? 1 : 0);
+    const done = quests.filter((q) => q.claimed).length;
+    tile(ICON.gift, 'Odměny', ready ? `${number(ready)} k vyzvednutí` : `úkoly ${done} z ${quests.length}`, () => this.showRewards(level)).classList.toggle('ready', ready > 0);
     return row;
   }
 
@@ -433,7 +458,7 @@ export class Ui {
         const b = el('button', `skin${on ? ' on' : ''}`);
         const img = el('img');
         img.alt = '';
-        img.src = pictures?.get(skin.body) ?? 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+        img.src = pictures?.get(skin.body) ?? EMPTY_PICTURE;
         const name = el('b');
         name.textContent = skin.name;
         const state = el('span', owned ? 'state' : 'cost', owned ? '' : '<i class="coin"></i>');
@@ -459,32 +484,141 @@ export class Ui {
     });
   }
 
-  private showDaily(level: number): void {
+  private showUnits(level: number): void {
     const screen = el('div', 'screen dim');
+    let pictures: Map<string, string> | null = null;
     const render = () => {
-      const { ready, day, rewards } = dailyState(this.save);
-      const card = el('div', 'card', `<h2 class="title">Denní odměna</h2><p class="lead">${ready ? 'Přijď každý den, sedmý je největší.' : 'Dnešní odměnu už máš, další čeká zítra.'}</p>`);
-      const grid = el('div', 'days');
-      rewards.forEach((coins, i) => {
-        const taken = i < day || (i === day && !ready);
-        const box = el('div', `day${taken ? ' taken' : ''}${i === day && ready ? ' today' : ''}`, `<small>${i + 1}. den</small><i class="coin"></i>`);
-        const b = el('b');
-        b.textContent = taken ? 'máš' : number(coins);
-        box.append(b);
-        grid.append(box);
-      });
-      card.append(grid);
-      if (ready) card.append(this.button(`Vyzvednout ${number(rewards[day])}`, 'btn', () => {
-        this.actions.claim();
-        render();
-      }));
-      const back = this.button('Zpět', 'btn second', () => this.showMenu(level));
-      back.style.marginTop = '14px';
-      card.append(back);
+      const { save } = this;
+      const card = el('div', 'card', '<h2 class="title">Specialisté</h2><p class="lead">Vylepšení platí i pro ty ze sudů. Jednoho najatého si vezmeš s sebou od začátku.</p>');
+      const list = el('div', 'team');
+      for (const id of [...UNIT_ORDER].reverse()) {
+        const rank = save.training[id];
+        const locked = save.unlocked < UNITS[id].fromLevel;
+        const max = rank >= UNIT_MAX_LEVEL;
+        const cost = unitCost(id, rank);
+        const row = el('div', `member${save.starter === id ? ' on' : ''}`);
+        const img = el('img');
+        img.alt = '';
+        img.src = pictures?.get(UNIT_LOOKS[id].body) ?? EMPTY_PICTURE;
+        const info = el('div', 'info', `<b>${UNITS[id].name}</b><small>${rank ? `úroveň ${rank}, ${unitEffect(id, rank)}` : UNITS[id].about}</small>`);
+        const buy = el('button', 'cost', locked ? `od levelu ${UNITS[id].fromLevel}` : max ? 'max' : '<i class="coin"></i>');
+        if (!locked && !max) buy.append(number(cost));
+        buy.setAttribute('aria-label', `${rank ? 'Vylepšit' : 'Najmout'}: ${UNITS[id].name}`);
+        buy.disabled = locked || max || save.coins < cost;
+        buy.addEventListener('click', () => {
+          this.actions.train(id);
+          render();
+        });
+        row.append(img, info, buy);
+        if (rank && !max) info.append(el('small', 'next', `další: ${unitEffect(id, rank + 1)}`));
+        if (rank) {
+          const on = save.starter === id;
+          const take = this.button(on ? 'Jde s tebou' : 'Vzít s sebou', 'take', () => {
+            this.actions.starter(on ? null : id);
+            render();
+          });
+          take.setAttribute('aria-pressed', String(on));
+          row.append(take);
+        }
+        list.append(row);
+      }
+      card.append(list, this.button('Zpět', 'btn second', () => this.showMenu(level)));
       screen.replaceChildren(this.topRow(), card);
     };
     render();
     this.open(screen);
+    void this.actions.portraits().then((p) => {
+      pictures = p;
+      if (this.screen === screen) render();
+    });
+  }
+
+  private showRewards(level: number): void {
+    const screen = el('div', 'screen dim');
+    let tab: 'daily' | 'awards' = 'daily';
+    const render = () => {
+      const card = el('div', 'card', '<h2 class="title">Odměny</h2>');
+      const tabs = el('div', 'tabs');
+      for (const [id, label] of [['daily', 'Dnes'], ['awards', 'Úspěchy']] as const) {
+        const b = this.button(label, '', () => {
+          tab = id;
+          render();
+        });
+        b.setAttribute('aria-pressed', String(tab === id));
+        const count = id === 'awards' ? achievements(this.save).filter((a) => a.ready).length : 0;
+        if (count) b.append(el('i', 'dot', String(count)));
+        tabs.append(b);
+      }
+      card.append(tabs, tab === 'daily' ? this.dailyTab(render) : this.awardsTab(render), this.button('Zpět', 'btn second', () => this.showMenu(level)));
+      const scroll = screen.scrollTop;
+      screen.replaceChildren(this.topRow(), card);
+      screen.scrollTop = scroll;
+    };
+    render();
+    this.open(screen);
+  }
+
+  /** Řádek úkolu nebo úspěchu: text, ukazatel a tlačítko s odměnou. */
+  private task(title: string, note: string, progress: number, target: number, reward: number, state: 'open' | 'ready' | 'done', claim: () => void): HTMLElement {
+    const row = el('div', `task ${state}`);
+    const name = el('b');
+    name.textContent = title;
+    const info = el('div');
+    info.append(name);
+    if (note) info.append(Object.assign(el('small'), { textContent: note }));
+    if (state !== 'done') {
+      const bar = el('div', 'meter', `<i style="width:${Math.min(100, (progress / target) * 100)}%"></i><span>${number(Math.min(progress, target))} / ${number(target)}</span>`);
+      info.append(bar);
+    }
+    const b = el('button', 'cost', state === 'done' ? ICON.check : '<i class="coin"></i>');
+    if (state !== 'done') b.append(number(reward));
+    b.setAttribute('aria-label', state === 'done' ? 'Vyzvednuto' : `Vyzvednout ${number(reward)} mincí`);
+    b.disabled = state !== 'ready';
+    b.addEventListener('click', claim);
+    row.append(info, b);
+    return row;
+  }
+
+  private dailyTab(refresh: () => void): HTMLElement {
+    const box = el('div', 'tasks');
+    const { ready, day, rewards } = dailyState(this.save);
+    const grid = el('div', 'days');
+    rewards.forEach((coins, i) => {
+      const taken = i < day || (i === day && !ready);
+      const cell = el('div', `day${taken ? ' taken' : ''}${i === day && ready ? ' today' : ''}`, `<small>${i + 1}. den</small><i class="coin"></i>`);
+      const b = el('b');
+      b.textContent = taken ? 'máš' : number(coins);
+      cell.append(b);
+      grid.append(cell);
+    });
+    box.append(grid);
+    if (ready) box.append(this.button(`Vyzvednout ${number(rewards[day])}`, 'btn', () => {
+      this.actions.claim();
+      refresh();
+    }));
+    box.append(el('h3', '', 'Dnešní úkoly'));
+    this.actions.quests().forEach((q, i) => {
+      box.append(this.task(questText(q.metric, q.target), '', q.progress, q.target, questReward(this.save), q.claimed ? 'done' : q.progress >= q.target ? 'ready' : 'open', () => {
+        this.actions.claimQuest(i);
+        refresh();
+      }));
+    });
+    box.append(el('p', 'lead', 'Zítra dostaneš tři nové.'));
+    return box;
+  }
+
+  private awardsTab(refresh: () => void): HTMLElement {
+    const box = el('div', 'tasks');
+    // Co se dá vyzvednout, je nahoře, hotové úspěchy dole.
+    const rank = (a: { ready: boolean; target: number | null }) => (a.ready ? 0 : a.target === null ? 2 : 1);
+    for (const a of achievements(this.save).sort((x, y) => rank(x) - rank(y))) {
+      const title = `${a.name} ${a.target === null ? a.tiers : a.tier + 1}/${a.tiers}`;
+      box.append(this.task(title, a.target === null ? 'Všechno splněno' : questText(a.metric, a.target), a.progress, a.target ?? 1, a.reward, a.target === null ? 'done' : a.ready ? 'ready' : 'open', () => {
+        this.actions.claimAchievement(a.metric);
+        refresh();
+      }));
+    }
+    return box;
   }
 
   showPause(): void {
@@ -498,7 +632,7 @@ export class Ui {
     this.open(screen);
   }
 
-  showResult(sim: Simulation, outcome: Outcome): void {
+  showResult(sim: Simulation, outcome: Outcome, completed: string[]): void {
     this.hud.hidden = true;
     const won = sim.state === 'won';
     let animated = false;
@@ -516,6 +650,12 @@ export class Ui {
         <div class="stats"><div><b>${number(sim.kills)}</b><span>zabito</span></div><div><b>${sim.peakSoldiers}</b><span>největší četa</span></div><div><b>+${number(sim.coins + outcome.starBonus)}</b><span>mincí</span></div></div>`;
       if (won && !endless) card.querySelector('h2')!.after(starRow(outcome.stars, animated ? 'big' : 'big pop'));
       animated = true;
+      if (completed.length) {
+        const list = el('div', 'finished', `<b>Splněno, odměna čeká v menu</b>`);
+        for (const text of completed.slice(0, 3)) list.append(Object.assign(el('span'), { textContent: text }));
+        if (completed.length > 3) list.append(Object.assign(el('span'), { textContent: `a další: ${completed.length - 3}` }));
+        card.append(list);
+      }
       const next = won ? id + 1 : id;
       const row = el('div', 'row');
       const menu = this.button('Menu', 'btn second', () => this.actions.menu());

@@ -1,4 +1,4 @@
-import { upgradeCost, type AbilityId, type UpgradeId } from '../sim/config';
+import { UNIT_MAX_LEVEL, unitCost, upgradeCost, type AbilityId, type UnitId, type UpgradeId } from '../sim/config';
 import { createEndless, createLevel } from '../sim/levels';
 import { Simulation, easeAfter } from '../sim/Simulation';
 import { botAbility, botTarget } from '../sim/bot';
@@ -7,10 +7,11 @@ import { Ui } from '../ui/Ui';
 import { GameAudio } from './audio';
 import { Input } from './input';
 import { claimDaily, settle, type Outcome } from './progress';
+import { RunTracker, claimAchievement, claimQuest, refreshQuests, type Metric } from './quests';
 import { vibrateFor } from './haptics';
 import { writeSave, type SaveData, type Volume } from './save';
 import { SKINS, type SkinId } from './skins';
-import { loadSquad } from '../render/assets';
+import { UNIT_LOOKS, loadSquad } from '../render/assets';
 import { portraits } from '../render/portraits';
 
 type Mode = 'menu' | 'playing' | 'paused' | 'ending' | 'result';
@@ -34,6 +35,7 @@ export class Game {
   private slowFrames = 0;
   private busy = false;
   private outcome: Outcome | null = null;
+  private tracker: RunTracker | null = null;
   /** Převlek, který má četa právě na sobě. */
   private worn: SkinId;
 
@@ -75,14 +77,18 @@ export class Game {
         if (on) navigator.vibrate?.(40);
       },
       buy: (id: UpgradeId) => this.buy(id),
-      skin: (id: SkinId) => this.pickSkin(id),
-      portraits: () => portraits(Object.values(SKINS).map((s) => s.body)),
-      claim: () => {
-        const got = claimDaily(this.save);
+      train: (id: UnitId) => this.train(id),
+      starter: (id: UnitId | null) => {
+        this.save.starter = id;
         writeSave(this.save);
-        if (got) this.audio.buy();
-        return got;
+        this.audio.click();
       },
+      skin: (id: SkinId) => this.pickSkin(id),
+      portraits: () => portraits([...Object.values(SKINS).map((s) => s.body), ...Object.values(UNIT_LOOKS).map((u) => u.body)]),
+      claim: () => this.collect(claimDaily(this.save)),
+      claimQuest: (index: number) => this.collect(claimQuest(this.save, index)),
+      claimAchievement: (metric: Metric) => this.collect(claimAchievement(this.save, metric)),
+      quests: () => refreshQuests(this.save),
       volume: (kind: keyof Volume, value: number, done: boolean) => {
         this.save.volume[kind] = value;
         this.audio.setVolume(this.save.volume);
@@ -113,12 +119,14 @@ export class Game {
     if (this.busy) return;
     this.busy = true;
     this.audio.click();
-    const { fails, unlocked, upgrades } = this.save;
+    const { fails, unlocked, upgrades, starter } = this.save;
+    const training = { ...this.save.training };
     const sim = level === null
-      ? new Simulation(createEndless(unlocked, Math.floor(Math.random() * 1e9)), { ...upgrades })
-      : new Simulation(createLevel(level), { ...upgrades }, easeAfter(fails.level === level ? fails.count : 0));
+      ? new Simulation(createEndless(unlocked, Math.floor(Math.random() * 1e9)), { ...upgrades }, { training, starter })
+      : new Simulation(createLevel(level), { ...upgrades }, { training, starter, ease: easeAfter(fails.level === level ? fails.count : 0) });
     await this.view.setEnvironment(sim.level.environment);
     this.sim = sim;
+    this.tracker = new RunTracker(this.save);
     this.slowLeft = 0;
     this.view.begin();
     this.input.reset();
@@ -132,6 +140,8 @@ export class Game {
     if (this.busy) return;
     this.busy = true;
     this.audio.stopMusic();
+    // I z nedohrané hry se úkoly počítají.
+    writeSave(this.save);
     const sim = this.demo();
     await this.view.setEnvironment(sim.level.environment);
     this.sim = sim;
@@ -139,6 +149,13 @@ export class Game {
     this.mode = 'menu';
     this.ui.showMenu();
     this.busy = false;
+  }
+
+  /** Uloží právě připsanou odměnu a cinkne. */
+  private collect(coins: number): void {
+    if (!coins) return;
+    writeSave(this.save);
+    this.audio.buy();
   }
 
   private useAbility(id: AbilityId): void {
@@ -165,6 +182,18 @@ export class Game {
     this.save.coins -= cost;
     this.save.upgrades[id]++;
     writeSave(this.save);
+    this.audio.buy();
+  }
+
+  /** Najme specialistu, nebo ho posune o úroveň výš. První najatý jde rovnou s četou. */
+  private train(id: UnitId): void {
+    const { save } = this;
+    const cost = unitCost(id, save.training[id]);
+    if (save.training[id] >= UNIT_MAX_LEVEL || save.coins < cost) return;
+    save.coins -= cost;
+    save.training[id]++;
+    save.starter ??= id;
+    writeSave(save);
     this.audio.buy();
   }
 
@@ -241,6 +270,7 @@ export class Game {
       this.audio.handle(events, sim.weapon);
       this.audio.intensity = sim.boss ? 1 : 0;
       this.ui.handle(events);
+      for (const text of this.tracker!.handle(events, sim)) this.ui.completed(text);
       if (this.save.vibration) vibrateFor(events);
     }
     this.view.frame(sim, dt, sim.state !== 'lost' && dt > 0);
@@ -252,7 +282,7 @@ export class Game {
       this.endTimer -= dt;
       if (this.endTimer <= 0) {
         this.mode = 'result';
-        this.ui.showResult(sim, this.outcome!);
+        this.ui.showResult(sim, this.outcome!, this.tracker!.completed);
       }
     } else if (this.mode === 'menu' && sim.state !== 'running') {
       this.sim = this.demo();

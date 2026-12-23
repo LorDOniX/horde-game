@@ -14,6 +14,7 @@ import {
   MAX_ENEMIES,
   MAX_SOLDIERS,
   MEDIC_EVERY,
+  NO_TRAINING,
   POWERS,
   RIGHT_LANE_X,
   ROAD_HALF,
@@ -24,6 +25,7 @@ import {
   SUMMON_ENERGY,
   UNITS,
   UNIT_ORDER,
+  unitBoost,
   WEAPONS,
   type AbilityId,
   type BossSkill,
@@ -31,6 +33,7 @@ import {
   type GateKind,
   type PowerId,
   type UnitId,
+  type UnitLevels,
   type Upgrades,
   type WeaponId,
   weaponDps,
@@ -158,7 +161,7 @@ export interface Hazard {
 export type SimEvent =
   | { t: 'shot'; x: number; z: number; weapon: WeaponId }
   | { t: 'hit'; x: number; z: number; big: boolean }
-  | { t: 'kill'; enemy: EnemyId; x: number; z: number; phase: number }
+  | { t: 'kill'; enemy: EnemyId; x: number; z: number; phase: number; byPlayer: boolean }
   | { t: 'explosion'; x: number; z: number; radius: number }
   | { t: 'soldierLost'; x: number; z: number; count: number }
   | { t: 'soldiersGained'; count: number }
@@ -189,6 +192,15 @@ const MAX_SHOTS_PER_SECOND: Record<WeaponId, number> = { pistol: 300, smg: 340, 
 /** Úleva po opakovaných prohrách na stejném levelu. */
 export function easeAfter(fails: number): number {
   return Math.max(0.6, 1 - Math.max(0, fails - 1) * 0.08);
+}
+
+/** Čím se četa liší od základní kromě vylepšení. */
+export interface SquadOptions {
+  /** Pod 1 ubírá nepřátelům výdrž, když se hráči level opakovaně nedaří. */
+  ease?: number;
+  training?: UnitLevels;
+  /** Specialista, který jde s četou od začátku. */
+  starter?: UnitId | null;
 }
 
 export class Simulation {
@@ -243,12 +255,20 @@ export class Simulation {
   private ids = 1;
   private sorted: number[] = [];
 
-  /** `ease` pod 1 ubírá nepřátelům výdrž, když se hráči level opakovaně nedaří. */
-  constructor(level: LevelConfig, upgrades: Upgrades, private readonly ease = 1) {
+  private readonly ease: number;
+  private readonly training: UnitLevels;
+
+  constructor(level: LevelConfig, upgrades: Upgrades, { ease = 1, training = NO_TRAINING, starter = null }: SquadOptions = {}) {
+    this.ease = ease;
+    this.training = training;
     this.level = level;
     this.upgrades = upgrades;
     this.rng = new Rng(level.id * 104729 + 3);
     this.soldiers = 1 + upgrades.squad;
+    if (starter && training[starter] > 0) {
+      this.units[starter] = 1;
+      this.soldiers++;
+    }
     this.peakSoldiers = this.soldiers;
     this.weapon = level.startWeapon;
     const travel = -SPAWN_Z / level.scrollSpeed;
@@ -797,7 +817,7 @@ export class Simulation {
     const { medic, sniper, flamer } = this.units;
     const p = { x: 0, z: 0 };
 
-    this.healAcc = medic && this.wounded >= 1 ? this.healAcc + dt * medic : 0;
+    this.healAcc = medic && this.wounded >= 1 ? this.healAcc + dt * medic * unitBoost('medic', this.training.medic) : 0;
     if (this.healAcc >= MEDIC_EVERY && this.soldiers < MAX_SOLDIERS) {
       this.healAcc -= MEDIC_EVERY;
       this.wounded--;
@@ -814,14 +834,14 @@ export class Simulation {
         this.snipeAcc -= SNIPER_EVERY;
         this.slot(flamer + (this.fireIndex % sniper), p);
         this.events.push({ t: 'snipe', x: this.x + p.x, z: p.z - 0.6, tx: target.x, tz: target.z });
-        this.damage(target, this.soldierPower * SNIPER_POWER, null);
+        this.damage(target, this.soldierPower * SNIPER_POWER * unitBoost('sniper', this.training.sniper), null);
       }
     }
 
     if (!flamer) return;
     this.flameAcc += dt;
     if (this.flameAcc < 0.12) return;
-    const damage = this.soldierPower * FLAMER_POWER * this.flameAcc;
+    const damage = this.soldierPower * FLAMER_POWER * unitBoost('flamer', this.training.flamer) * this.flameAcc;
     this.flameAcc = 0;
     for (let i = 0; i < flamer; i++) {
       this.slot(i, p);
@@ -984,7 +1004,7 @@ export class Simulation {
   }
 
   private kill(e: Enemy, byPlayer: boolean): void {
-    this.events.push({ t: 'kill', enemy: e.type, x: e.x, z: e.z, phase: e.phase });
+    this.events.push({ t: 'kill', enemy: e.type, x: e.x, z: e.z, phase: e.phase, byPlayer });
     if (!byPlayer) return;
     this.kills++;
     this.energy = Math.min(100, this.energy + e.energy);
